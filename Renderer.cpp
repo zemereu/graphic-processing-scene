@@ -88,16 +88,15 @@ void applyViewMode() {
 
 void applyShadingMode() {
     myBasicShader.useShaderProgram();
-    glUniform1i(flatShadingLoc, flatShading);
+    myBasicShader.setInt("flatShading", flatShading);
 }
 
 void deleteSceneFramebuffers() {
     if (msaaFBO) glDeleteFramebuffers(1, &msaaFBO);
     if (msaaColorRBO) glDeleteRenderbuffers(1, &msaaColorRBO);
     if (msaaDepthRBO) glDeleteRenderbuffers(1, &msaaDepthRBO);
-    if (resolveFBO) glDeleteFramebuffers(1, &resolveFBO);
-    if (resolveTexture) glDeleteTextures(1, &resolveTexture);
-    msaaFBO = msaaColorRBO = msaaDepthRBO = resolveFBO = resolveTexture = 0;
+    msaaFBO = msaaColorRBO = msaaDepthRBO = 0;
+    deleteTarget(resolveFBO, resolveTexture);
     if (resolveDepthTexture) glDeleteTextures(1, &resolveDepthTexture);
     resolveDepthTexture = 0;
     deletePostProcessBuffers();
@@ -132,14 +131,7 @@ void createSceneFramebuffers(int width, int height) {
         std::cerr << "The multisampled framebuffer is incomplete" << std::endl;
     }
 
-    glGenTextures(1, &resolveTexture);
-    glBindTexture(GL_TEXTURE_2D, resolveTexture);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0, GL_RGBA, GL_FLOAT, nullptr);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glBindTexture(GL_TEXTURE_2D, 0);
+    createTarget(resolveFBO, resolveTexture, width, height, GL_RGBA16F);
 
     // the depth is resolved too (copied from the first sample): the post-processing reads it
     glGenTextures(1, &resolveDepthTexture);
@@ -151,9 +143,7 @@ void createSceneFramebuffers(int width, int height) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glBindTexture(GL_TEXTURE_2D, 0);
 
-    glGenFramebuffers(1, &resolveFBO);
     glBindFramebuffer(GL_FRAMEBUFFER, resolveFBO);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, resolveTexture, 0);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, resolveDepthTexture, 0);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
         std::cerr << "The resolve framebuffer is incomplete" << std::endl;
@@ -244,7 +234,8 @@ static void uniform3f(GLuint program, GLint loc, const glm::vec3& v) {
     if (changed(program, loc, glm::vec4(v, 0))) glUniform3fv(loc, 1, glm::value_ptr(v));
 }
 
-void setWindSway(GLuint program, gps::Model3D& object, const glm::mat4& objectModel) {
+void setWindSway(gps::Shader& shader, gps::Model3D& object, const glm::mat4& objectModel) {
+    GLuint program = shader.shaderProgram;
     // a flag: the vertex shader bends its cloth (flagCloth), 0 = not a flag
     bool flag = &object >= &flagModels[0] && &object < &flagModels[0] + FLAG_KINDS;
     uniform1f(program, gps::Shader::location(program, "flagWave"), flag ? windSpeed + 0.3f : 0.0f);
@@ -257,14 +248,14 @@ void setWindSway(GLuint program, gps::Model3D& object, const glm::mat4& objectMo
     uniform1f(program, gps::Shader::location(program, "swayHeight"), height);
     if (!tree) return;
     // the wind (world space, see Rain) taken into the tree's own space (its rotation and scale)
-    glm::vec3 windWorld(cos(glm::radians(windDirection)), 0.0f, sin(glm::radians(windDirection)));
+    glm::vec2 wind = windDirectionVector();
+    glm::vec3 windWorld(wind.x, 0.0f, wind.y);
     glm::vec3 windModel = glm::normalize(glm::inverse(glm::mat3(objectModel)) * windWorld);
-    glUniform3fv(gps::Shader::location(program, "swayWind"), 1,
-        glm::value_ptr(windModel * (windSpeed * TREE_LEAN * height)));
+    shader.setVec3("swayWind", windModel * (windSpeed * TREE_LEAN * height));
     // a phase from the tree's position: neighbours don't sway in step
     glm::vec3 pos = glm::vec3(objectModel[3]);
     float phase = glm::fract(sin(pos.x * 12.9898f + pos.z * 78.233f) * 43758.5453f) * glm::two_pi<float>();
-    glUniform1f(gps::Shader::location(program, "swayPhase"), phase);
+    shader.setFloat("swayPhase", phase);
     uniform1f(program, gps::Shader::location(program, "time"), frameTime);
 }
 
@@ -282,8 +273,7 @@ void renderObject(gps::Model3D& object, const glm::mat4& objectModel, gps::Shade
     if (depthPass) { // shadow map (or the grass map): only the geometry matters
         gps::Shader& passShader = grassMaskPass ? grassMaskShader : depthMapShader;
         passShader.useShaderProgram();
-        glUniformMatrix4fv(gps::Shader::location(passShader.shaderProgram, "model"), 1, GL_FALSE,
-            glm::value_ptr(objectModel));
+        passShader.setMat4("model", objectModel);
         if (!grassMaskPass) {
             // the shadow of a thing far from the camera fades out in the same way (a dithered shadow map is smoothed
             // by the filtering of the shadows: a lighter shadow, not a hole)
@@ -292,36 +282,40 @@ void renderObject(gps::Model3D& object, const glm::mat4& objectModel, gps::Shade
             // the camera's position: computed again only when the view changes (not for every object)
             static glm::mat4 lastView(0.0f);
             static glm::vec3 cameraPos(0.0f);
-            if (view != lastView) { lastView = view; cameraPos = glm::vec3(glm::inverse(view)[3]); }
+            if (view != lastView) { lastView = view; cameraPos = cameraPosition(); }
             uniform3f(program, gps::Shader::location(program, "fadeCenter"), cameraPos);
         }
-        setWindSway(passShader.shaderProgram, object, objectModel);
+        setWindSway(passShader, object, objectModel);
         if (meshes) object.DrawMeshes(passShader, *meshes); else object.Draw(passShader);
         return;
     }
     shader.useShaderProgram();
-    static GLint windowLightsLoc = glGetUniformLocation(shader.shaderProgram, "windowLights");
-    static GLint hourLoc = glGetUniformLocation(shader.shaderProgram, "hour");
+    GLuint program = shader.shaderProgram;
+    // set for every object: the locations are looked up only once, the values sent only when they change
+    static GLint windowLightsLoc = gps::Shader::location(program, "windowLights");
+    static GLint hourLoc = gps::Shader::location(program, "hour");
+    static GLint emissiveLoc = gps::Shader::location(program, "emissiveColor");
+    static GLint paintLoc = gps::Shader::location(program, "paintColor");
+    static GLint fadeLoc = gps::Shader::location(program, "fadeRange");
+    static GLint ditherLoc = gps::Shader::location(program, "ditherKeep");
+    static GLint invertLoc = gps::Shader::location(program, "ditherInvert");
+    static GLint surfaceModeLoc = gps::Shader::location(program, "surfaceMode");
+    static GLint timeLoc = gps::Shader::location(program, "time");
     bool windows = &object == &cityLights || &object == &genexLights || &object == &romanitaLights ||
                    &object == &telefoaneLights || &object == &satuMareLights;
-    GLuint program = shader.shaderProgram;
     uniform1i(program, windowLightsLoc, windows);
     uniform1f(program, hourLoc, timeOfDay);
-    uniform3f(program, emissiveColorLoc, emissive);
-    uniform3f(program, paintColorLoc, paint);
-    static GLint fadeLoc = glGetUniformLocation(shader.shaderProgram, "fadeRange");
-    static GLint ditherLoc = glGetUniformLocation(shader.shaderProgram, "ditherKeep");
-    static GLint invertLoc = glGetUniformLocation(shader.shaderProgram, "ditherInvert");
+    uniform3f(program, emissiveLoc, emissive);
+    uniform3f(program, paintLoc, paint);
     uniform2f(program, fadeLoc, fade);
     uniform1f(program, ditherLoc, dither);
     uniform1i(program, invertLoc, invert);
     // 1 = terrain (texture repetition hidden), 2 = water (animated waves + sky reflection), 0 = everything else
     uniform1i(program, surfaceModeLoc, &object == &terrain ? 1 : (&object == &water ? 2 : 0));
     uniform1f(program, timeLoc, frameTime);
-    glUniformMatrix4fv(modelLoc, 1, GL_FALSE, glm::value_ptr(objectModel));
-    setWindSway(shader.shaderProgram, object, objectModel);
-    glm::mat3 nm = glm::mat3(glm::inverseTranspose(view * objectModel));
-    glUniformMatrix3fv(normalMatrixLoc, 1, GL_FALSE, glm::value_ptr(nm));
+    shader.setMat4("model", objectModel);
+    setWindSway(shader, object, objectModel);
+    shader.setMat3("normalMatrix", glm::mat3(glm::inverseTranspose(view * objectModel)));
     if (meshes) object.DrawMeshes(shader, *meshes); else object.Draw(shader);
 }
 
@@ -336,7 +330,6 @@ void renderScene() {
     renderSceneObjects();
 }
 
-// all the objects of the scene; used by both passes (the shadow map and the normal rendering)
 // one object to draw in this pass
 struct DrawItem {
     gps::Model3D* object;
@@ -354,7 +347,7 @@ struct DrawItem {
 void renderDetails(gps::Model3D& model, const std::vector<gps::BoundingBox>& bounds, float maxDistance,
     bool fadeOut = true) {
     glm::mat4 identity(1.0f);
-    glm::vec3 cameraPos = glm::vec3(glm::inverse(view)[3]);
+    glm::vec3 cameraPos = cameraPosition();
     glm::mat4 clipMatrix = depthPass ? depthPassMatrix : projection * view;
     static std::vector<bool> visible;   // (kept between frames: no allocation each frame)
     visible.assign(bounds.size(), false);
@@ -368,152 +361,181 @@ void renderDetails(gps::Model3D& model, const std::vector<gps::BoundingBox>& bou
     if (any) renderObject(model, identity, myBasicShader, glm::vec3(0.0f), &visible, glm::vec3(1.0f), fade);
 }
 
-void renderSceneObjects() {
-    static std::vector<DrawItem> drawList;   // (kept between frames: no allocation each frame)
-    drawList.clear();
-    // brutalist scene (positions in meters)
-    glm::mat4 identity(1.0f);
-    glm::vec3 cameraPos = glm::vec3(glm::inverse(view)[3]);
-    // collects the objects; far from the camera the heavy models are replaced by their simplified copies
-    // (only in the camera pass: the shadow map always uses the full models, so the shadows keep all their detail)
-    auto draw = [&](gps::Model3D& object, const glm::mat4& m, const glm::vec3& emissive = glm::vec3(0.0f),
-                    const glm::vec3& paint = glm::vec3(1.0f)) {
-        drawList.push_back({ &object, m, emissive, boxDistance(modelBox(object), m, cameraPos), paint });
-    };
-    // the same, dissolving between fade.x and fade.y meters from the camera
-    auto drawFaded = [&](gps::Model3D& object, const glm::mat4& m, const glm::vec2& fade,
-                         const glm::vec3& emissive, const glm::vec3& paint) {
-        DrawItem item{ &object, m, emissive, boxDistance(modelBox(object), m, cameraPos), paint };
-        item.fade = fade;
-        drawList.push_back(item);
-    };
-    // the vehicles: hundreds of them, so not drawn far away (tiny), and their shadows only near the camera
-    auto drawVehicle = [&](int type, const glm::mat4& m, const glm::vec3& paint, bool lit) {
-        float distance = boxDistance(modelBox(vehicleModels[type]), m, cameraPos);
-        float range = (depthPass ? DETAIL_SHADOW_DISTANCE : VEHICLE_DISTANCE) * drawDistanceScale;
-        if (distance > range) return;
-        DrawItem body{ &vehicleModels[type], m, glm::vec3(0.0f), distance,
-                       VEHICLES[type].painted ? paint : glm::vec3(1.0f) };
-        body.fade = glm::vec2(0.8f * range, range);
-        drawList.push_back(body);
-        if (!depthPass) {
-            drawList.push_back({ &vehicleLights[type], m, lit ? glm::vec3(1.0f) : glm::vec3(0.0f), distance,
-                                 glm::vec3(1.0f) });
-        }
-    };
-    // the level of detail: near, the full model; far, the simplified one; in between (a band around LOD_DISTANCE)
-    // both, dithered into each other (each draws the pixels the other leaves out), so the switch doesn't pop
-    auto drawLod = [&](gps::Model3D& full, gps::Model3D& simple, const glm::mat4& m) {
-        if (depthPass) { draw(full, m); return; }
-        // the reflection is small and wobbly: the simplified models are enough there
-        if (reflectionPass) { draw(simple, m); return; }
-        float d = boxDistance(modelBox(full), m, cameraPos);
-        float L = LOD_DISTANCE * drawDistanceScale, band = 0.15f * L;
-        if (d < L - band) { draw(full, m); return; }
-        if (d > L + band) { draw(simple, m); return; }
-        float t = (d - (L - band)) / (2.0f * band);
-        DrawItem a{ &full, m, glm::vec3(0.0f), d, glm::vec3(1.0f) };
-        a.dither = 1.0f - t;
-        DrawItem b{ &simple, m, glm::vec3(0.0f), d, glm::vec3(1.0f) };
-        b.dither = t;
-        b.invert = true;
-        drawList.push_back(a);
-        drawList.push_back(b);
-    };
-    draw(terrain, identity);
-    if (!depthPass && !reflectionPass) {
-        draw(water, identity);   // flat, under the terrain: it doesn't cast shadows (nor is it in its own reflection)
+// the objects of this pass, collected first and then drawn (kept between frames: no allocation each frame)
+static std::vector<DrawItem> drawList;
+static glm::vec3 passCamera;   // the camera of this pass (in the reflection pass, the mirrored one)
+
+static void queue(gps::Model3D& object, const glm::mat4& m, const glm::vec3& emissive = glm::vec3(0.0f),
+                  const glm::vec3& paint = glm::vec3(1.0f)) {
+    drawList.push_back({ &object, m, emissive, boxDistance(modelBox(object), m, passCamera), paint });
+}
+
+// the same, dissolving between fade.x and fade.y meters from the camera
+static void queueFaded(gps::Model3D& object, const glm::mat4& m, const glm::vec2& fade, const glm::vec3& paint) {
+    DrawItem item{ &object, m, glm::vec3(0.0f), boxDistance(modelBox(object), m, passCamera), paint };
+    item.fade = fade;
+    drawList.push_back(item);
+}
+
+// the vehicles: hundreds of them, so not drawn far away (tiny), and their shadows only near the camera
+static void queueVehicle(int type, const glm::mat4& m, const glm::vec3& paint, bool lit) {
+    float distance = boxDistance(modelBox(vehicleModels[type]), m, passCamera);
+    float range = (depthPass ? DETAIL_SHADOW_DISTANCE : VEHICLE_DISTANCE) * drawDistanceScale;
+    if (distance > range) return;
+    DrawItem body{ &vehicleModels[type], m, glm::vec3(0.0f), distance,
+                   VEHICLES[type].painted ? paint : glm::vec3(1.0f) };
+    body.fade = glm::vec2(0.8f * range, range);
+    drawList.push_back(body);
+    if (!depthPass) {
+        drawList.push_back({ &vehicleLights[type], m, lit ? glm::vec3(1.0f) : glm::vec3(0.0f), distance,
+                             glm::vec3(1.0f) });
     }
-    draw(trees, identity);   // no colliders: the camera can pass through the foliage
+}
+
+// the level of detail: near, the full model; far, the simplified one; in between (a band around LOD_DISTANCE)
+// both, dithered into each other (each draws the pixels the other leaves out), so the switch doesn't pop.
+// Only in the camera pass: the shadow map always uses the full models, so the shadows keep all their detail.
+static void queueLod(gps::Model3D& full, gps::Model3D& simple, const glm::mat4& m) {
+    if (depthPass) { queue(full, m); return; }
+    // the reflection is small and wobbly: the simplified models are enough there
+    if (reflectionPass) { queue(simple, m); return; }
+    float d = boxDistance(modelBox(full), m, passCamera);
+    float L = LOD_DISTANCE * drawDistanceScale, band = 0.15f * L;
+    if (d < L - band) { queue(full, m); return; }
+    if (d > L + band) { queue(simple, m); return; }
+    float t = (d - (L - band)) / (2.0f * band);
+    DrawItem a{ &full, m, glm::vec3(0.0f), d, glm::vec3(1.0f) };
+    a.dither = 1.0f - t;
+    DrawItem b{ &simple, m, glm::vec3(0.0f), d, glm::vec3(1.0f) };
+    b.dither = t;
+    b.invert = true;
+    drawList.push_back(a);
+    drawList.push_back(b);
+}
+
+// the ground, the water and the trees
+static void queueTerrainAndTrees() {
+    glm::mat4 identity(1.0f);
+    queue(terrain, identity);
+    if (!depthPass && !reflectionPass) {
+        queue(water, identity);   // flat, under the terrain: it doesn't cast shadows (nor is it in its own reflection)
+    }
+    queue(trees, identity);   // no colliders: the camera can pass through the foliage
     // the 3D trees: dissolving far away (their shadows nearer); the far forest is the billboards of `trees`
     float treeRange = (depthPass ? 350.0f : 700.0f) * drawDistanceScale;
-    // the leafy trees of the town: one model, its tiles culled one by one
+    // the leafy trees of the town: one model, its tiles culled one by one, drawn right away
     // (not in the grass map: the grass grows under them)
     if (!grassMaskPass) renderDetails(yardTrees, yardTreeBounds, reflectionPass ? 300.0f : treeRange, !reflectionPass);
     for (const NearTree& tree : nearTrees) {
-        float distance = glm::distance(cameraPos, glm::vec3(tree.model[3]));
+        float distance = glm::distance(passCamera, glm::vec3(tree.model[3]));
         if (distance > treeRange) continue;
-        drawFaded(treeModels[tree.species], tree.model, glm::vec2(0.8f * treeRange, treeRange), glm::vec3(0.0f),
-                  glm::vec3(1.0f));
+        queueFaded(treeModels[tree.species], tree.model, glm::vec2(0.8f * treeRange, treeRange), glm::vec3(1.0f));
     }
-    draw(satuMare, satuMareMatrix());
-    draw(genex, genexMatrix());
-    draw(genexRestaurant, restaurantMatrix());
+}
+
+// the landmarks, their lit windows at night and the flags
+static void queueLandmarks() {
+    glm::mat4 identity(1.0f);
+    queue(satuMare, satuMareMatrix());
+    queue(genex, genexMatrix());
+    queue(genexRestaurant, restaurantMatrix());
     if (windowsLit) {
-        draw(genexLights, genexMatrix(), glm::vec3(1.0f));
-        draw(romanitaLights, placed(romanitaPlace), glm::vec3(1.0f));
-        draw(telefoaneLights, telefoaneMatrix(), glm::vec3(1.0f));
-        draw(satuMareLights, satuMareMatrix(), glm::vec3(1.0f));
-        draw(cityLights, identity, glm::vec3(1.0f));
+        queue(genexLights, genexMatrix(), glm::vec3(1.0f));
+        queue(romanitaLights, placed(romanitaPlace), glm::vec3(1.0f));
+        queue(telefoaneLights, telefoaneMatrix(), glm::vec3(1.0f));
+        queue(satuMareLights, satuMareMatrix(), glm::vec3(1.0f));
+        queue(cityLights, identity, glm::vec3(1.0f));
     }
-    draw(panorama, panoramaMatrix());
-    draw(telefoane, telefoaneMatrix());
-    drawLod(motherland, motherlandLod, placed(motherlandPlace));
-    draw(romanita, placed(romanitaPlace));
-    drawLod(powerPlant, powerPlantLod, placed(powerPlantPlace));
-    drawLod(duga, dugaLod, placed(dugaPlace));
-    drawLod(pripyatBlocks, pripyatBlocksLod, placed(pripyatPlace));
-    draw(ferrisSupport, placed(ferrisPlace));
+    queue(panorama, panoramaMatrix());
+    queue(telefoane, telefoaneMatrix());
+    queueLod(motherland, motherlandLod, placed(motherlandPlace));
+    queue(romanita, placed(romanitaPlace));
+    queueLod(powerPlant, powerPlantLod, placed(powerPlantPlace));
+    queueLod(duga, dugaLod, placed(dugaPlace));
+    queueLod(pripyatBlocks, pripyatBlocksLod, placed(pripyatPlace));
+    queue(ferrisSupport, placed(ferrisPlace));
     for (const Flag& f : flags) {
-        draw(flagModels[f.kind], flagMatrix(f));
-        if (f.pole) draw(flagpole, flagpoleMatrix(f));
+        queue(flagModels[f.kind], flagMatrix(f));
+        if (f.pole) queue(flagpole, flagpoleMatrix(f));
     }
-    draw(cityNorth, identity);
-    draw(citySouth, identity);
-    draw(cityProps, identity);
+}
+
+// the town's blocks and props (the parked cars among them), the ferris wheel, the street lamps and the floodlights
+static void queueTown() {
+    glm::mat4 identity(1.0f);
+    queue(cityNorth, identity);
+    queue(citySouth, identity);
+    queue(cityProps, identity);
     for (const CityProp& prop : cityProps_) {
         if (prop.car < 0) {
-            draw(lampPost, prop.model);
-            draw(lampBulb, prop.model, nightMode ? LAMP_GLOW : glm::vec3(0.0f));
+            queue(lampPost, prop.model);
+            queue(lampBulb, prop.model, nightMode ? LAMP_GLOW : glm::vec3(0.0f));
         } else {
-            drawVehicle(prop.car, prop.model, prop.paint, false);
+            queueVehicle(prop.car, prop.model, prop.paint, false);
         }
     }
-    draw(ferrisWheel, ferrisWheelMatrix());
+    queue(ferrisWheel, ferrisWheelMatrix());
     for (int i = 0; i < FERRIS_GONDOLAS; i++) {
-        draw(ferrisGondola, ferrisGondolaMatrix(i));
+        queue(ferrisGondola, ferrisGondolaMatrix(i));
     }
 
     // street lamps; the bulbs glow at night
     glm::vec3 bulbGlow = nightMode ? LAMP_GLOW : glm::vec3(0.0f);
     for (const glm::vec3& base : LAMP_POSITIONS) {
         glm::mat4 lampModel = glm::translate(identity, base);
-        draw(lampPost, lampModel);
-        draw(lampBulb, lampModel, bulbGlow);
+        queue(lampPost, lampModel);
+        queue(lampBulb, lampModel, bulbGlow);
     }
     glm::vec3 lensGlow = floodlightsOn ? LAMP_GLOW : glm::vec3(0.0f);
     for (const SpotLight& spot : SPOT_LIGHTS) {
         if (spotShadowPass) break;   // the light is inside the floodlight: its own housing would hide it
-        draw(floodlight, glm::translate(identity, spot.position));
-        draw(floodlightLens, glm::translate(identity, spot.position), lensGlow);
+        queue(floodlight, glm::translate(identity, spot.position));
+        queue(floodlightLens, glm::translate(identity, spot.position), lensGlow);
     }
+}
 
-    // traffic
+// the moving cars and the trolleybus wires
+static void queueTraffic() {
     if (trafficEnabled) {
         for (const Car& car : cars) {
             glm::mat4 carModel = carMatrix(car);
-            drawVehicle(car.model, carModel, car.paint, nightMode);
-            if (car.model == TROLLEYBUS) draw(trolleyPoles, carModel);
+            queueVehicle(car.model, carModel, car.paint, nightMode);
+            if (car.model == TROLLEYBUS) queue(trolleyPoles, carModel);
         }
     }
-    draw(trolleyWires, identity);
-    // the pedestrians: in parts, only near the camera (their shadows nearer still)
-    if (pedestriansEnabled) {
-        float range = (depthPass ? 60.0f : PEDESTRIAN_DISTANCE) * drawDistanceScale;
-        for (const Pedestrian& p : pedestrians) {
-            const Walk& w = walks[p.walk];
-            if (glm::distance(cameraPos, w.points[0]) > range + w.length) continue;   // the whole way is far
-            PedestrianPose pose = pedestrianPose(p);
-            if (glm::distance(cameraPos, glm::vec3(pose.body[3])) > range) continue;
-            glm::vec2 fade(0.75f * range, range);
-            drawFaded(pedestrianBodies[p.kind], pose.body, fade, glm::vec3(0.0f), p.coat);
-            for (int k = 0; k < 2; k++) {
-                drawFaded(pedestrianThigh, pose.thighs[k], fade, glm::vec3(0.0f), p.trousers);
-                drawFaded(pedestrianShin, pose.shins[k], fade, glm::vec3(0.0f), p.trousers);
-                drawFaded(pedestrianArm, pose.arms[k], fade, glm::vec3(0.0f), p.coat);
-            }
+    queue(trolleyWires, glm::mat4(1.0f));
+}
+
+// the pedestrians: in parts, only near the camera (their shadows nearer still)
+static void queuePedestrians() {
+    if (!pedestriansEnabled) return;
+    float range = (depthPass ? 60.0f : PEDESTRIAN_DISTANCE) * drawDistanceScale;
+    for (const Pedestrian& p : pedestrians) {
+        const Walk& w = walks[p.walk];
+        if (glm::distance(passCamera, w.points[0]) > range + w.length) continue;   // the whole way is far
+        PedestrianPose pose = pedestrianPose(p);
+        if (glm::distance(passCamera, glm::vec3(pose.body[3])) > range) continue;
+        glm::vec2 fade(0.75f * range, range);
+        queueFaded(pedestrianBodies[p.kind], pose.body, fade, p.coat);
+        for (int k = 0; k < 2; k++) {
+            queueFaded(pedestrianThigh, pose.thighs[k], fade, p.trousers);
+            queueFaded(pedestrianShin, pose.shins[k], fade, p.trousers);
+            queueFaded(pedestrianArm, pose.arms[k], fade, p.coat);
         }
     }
+}
+
+// all the objects of the scene, for every pass (shadow maps, reflection, the camera); far from the camera the
+// heavy models are replaced by their simplified copies
+void renderSceneObjects() {
+    drawList.clear();
+    passCamera = cameraPosition();
+    queueTerrainAndTrees();
+    queueLandmarks();
+    queueTown();
+    queueTraffic();
+    queuePedestrians();
+
     // z-buffer (course 07 - Fragment processing): drawn from near to far, the hidden fragments of the objects behind
     // fail the depth test before the (expensive) lighting shader runs for them; the order doesn't matter for the depth map
     if (!depthPass) {
@@ -573,47 +595,23 @@ bool reflectionsEnabled = true;
 bool reflectionPass = false;
 GLuint reflectionFBO = 0, reflectionTexture = 0, reflectionDepthRBO = 0;
 int reflectionWidth = 0, reflectionHeight = 0;
-GLint clipPlaneLoc, reflectionTextureLoc, reflectionsEnabledLoc, screenSizeLoc;   // in myBasicShader
 
 void initReflection() {
     myBasicShader.useShaderProgram();
-    clipPlaneLoc = glGetUniformLocation(myBasicShader.shaderProgram, "clipPlane");
-    reflectionTextureLoc = glGetUniformLocation(myBasicShader.shaderProgram, "reflectionTexture");
-    reflectionsEnabledLoc = glGetUniformLocation(myBasicShader.shaderProgram, "reflectionsEnabled");
-    screenSizeLoc = glGetUniformLocation(myBasicShader.shaderProgram, "screenSize");
-    glUniform4f(clipPlaneLoc, 0.0f, 0.0f, 0.0f, 1.0f);   // nothing clipped (only used in the reflection pass anyway)
+    myBasicShader.setVec4("clipPlane", glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));   // nothing clipped (only used in the reflection pass anyway)
 }
 
 void createReflectionBuffers(int width, int height) {
     reflectionWidth = glm::max(width / 2, 1);
     reflectionHeight = glm::max(height / 2, 1);
-    glGenTextures(1, &reflectionTexture);
-    glBindTexture(GL_TEXTURE_2D, reflectionTexture);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, reflectionWidth, reflectionHeight, 0, GL_RGBA, GL_FLOAT, nullptr);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glBindTexture(GL_TEXTURE_2D, 0);
-    glGenRenderbuffers(1, &reflectionDepthRBO);
-    glBindRenderbuffer(GL_RENDERBUFFER, reflectionDepthRBO);
-    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, reflectionWidth, reflectionHeight);
-    glBindRenderbuffer(GL_RENDERBUFFER, 0);
-    glGenFramebuffers(1, &reflectionFBO);
-    glBindFramebuffer(GL_FRAMEBUFFER, reflectionFBO);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, reflectionTexture, 0);
-    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, reflectionDepthRBO);
-    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-        std::cerr << "The reflection framebuffer is incomplete" << std::endl;
-    }
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    createTarget(reflectionFBO, reflectionTexture, reflectionWidth, reflectionHeight, GL_RGBA16F);
+    attachDepthBuffer(reflectionFBO, reflectionDepthRBO, reflectionWidth, reflectionHeight);
 }
 
 void deleteReflectionBuffers() {
-    if (reflectionFBO) glDeleteFramebuffers(1, &reflectionFBO);
-    if (reflectionTexture) glDeleteTextures(1, &reflectionTexture);
+    deleteTarget(reflectionFBO, reflectionTexture);
     if (reflectionDepthRBO) glDeleteRenderbuffers(1, &reflectionDepthRBO);
-    reflectionFBO = reflectionTexture = reflectionDepthRBO = 0;
+    reflectionDepthRBO = 0;
 }
 
 void renderReflection() {
@@ -625,9 +623,9 @@ void renderReflection() {
     glm::mat4 cameraView = view;
     view = cameraView * mirror;
     myBasicShader.useShaderProgram();
-    glUniformMatrix4fv(viewLoc, 1, GL_FALSE, glm::value_ptr(view));
+    myBasicShader.setMat4("view", view);
     // keep only what is above the water (a little margin hides the seam at the shore)
-    glUniform4f(clipPlaneLoc, 0.0f, 1.0f, 0.0f, -(WATER_LEVEL - 0.05f));
+    myBasicShader.setVec4("clipPlane", glm::vec4(0.0f, 1.0f, 0.0f, -(WATER_LEVEL - 0.05f)));
     glEnable(GL_CLIP_DISTANCE0);
     glFrontFace(GL_CW);   // a mirror flips the order of the vertices: the front faces are now clockwise
 
@@ -642,16 +640,16 @@ void renderReflection() {
     glDisable(GL_CLIP_DISTANCE0);
     view = cameraView;
     myBasicShader.useShaderProgram();
-    glUniformMatrix4fv(viewLoc, 1, GL_FALSE, glm::value_ptr(view));
+    myBasicShader.setMat4("view", view);
     glViewport(0, 0, sceneWidth, sceneHeight);
 }
 
 void bindReflection() {
     myBasicShader.useShaderProgram();
-    glUniform1i(reflectionsEnabledLoc, reflectionsEnabled);
-    glUniform2f(screenSizeLoc, (float)sceneWidth, (float)sceneHeight);
+    myBasicShader.setInt("reflectionsEnabled", reflectionsEnabled);
+    myBasicShader.setVec2("screenSize", glm::vec2((float)sceneWidth, (float)sceneHeight));
     glActiveTexture(GL_TEXTURE0 + REFLECTION_TEXTURE_UNIT);
     glBindTexture(GL_TEXTURE_2D, reflectionTexture);
-    glUniform1i(reflectionTextureLoc, REFLECTION_TEXTURE_UNIT);
+    myBasicShader.setInt("reflectionTexture", REFLECTION_TEXTURE_UNIT);
     glActiveTexture(GL_TEXTURE0);
 }

@@ -25,18 +25,9 @@ uniform float bladeRadius;      // where the blades end
 uniform bool flowersEnabled;
 uniform sampler2D grassMap;
 
-float hash(vec2 p)
-{
-    return fract(sin(dot(p, vec2(127.1f, 311.7f))) * 43758.5453f);
-}
+// value noise: patches of taller and shorter grass, a few tens of meters wide (the same in grass.vert)
+#include "common/noise.glsl"
 
-// smooth value noise: patches of taller and shorter grass, a few tens of meters wide (the same in grass.vert)
-float patchNoise(vec2 p)
-{
-    vec2 c = floor(p), f = fract(p);
-    f = f * f * (3.0f - 2.0f * f);
-    return mix(mix(hash(c), hash(c + vec2(1.0f, 0.0f)), f.x), mix(hash(c + vec2(0.0f, 1.0f)), hash(c + 1.0f), f.x), f.y);
-}
 
 void main()
 {
@@ -69,7 +60,7 @@ void main()
     // far away the tufts grow a little: fewer pixels each, but the ground stays covered
     size *= mix(0.75f, 1.25f, h4) * (1.0f + 0.3f * smoothstep(60.0f, 200.0f, dist));
     // the grass as high as the blades around (grass.vert), the flowers a little above, the weeds the highest
-    float grassHeight = mix(0.4f, 1.0f, patchNoise(pos * 0.08f));
+    float grassHeight = mix(0.4f, 1.0f, valueNoise(pos * 0.08f));
     float height = (type == 0.0f ? 0.45f * grassHeight : (type == 3.0f ? 0.8f : 0.5f * max(grassHeight, 0.7f))) * size;
     float width = (type == 3.0f ? 0.35f : 0.4f) * size;
 

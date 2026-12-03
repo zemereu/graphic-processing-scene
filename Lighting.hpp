@@ -3,6 +3,7 @@
 #pragma once
 
 #include "App.hpp"
+#include "SkyBox.hpp"
 
 // ==============================================================================================================
 // Lighting
@@ -53,6 +54,9 @@ const glm::vec3 DAY_SKY(0.7f, 0.7f, 0.7f);
 const glm::vec3 NIGHT_SKY(0.02f, 0.03f, 0.06f);
 extern bool fogEnabled;
 extern float fogDensity;
+// how the fog thickens with distance (Lab 12): linear, exponential, exponential squared (the default)
+enum FogMode { FOG_LINEAR = 0, FOG_EXP = 1, FOG_EXP2 = 2 };
+extern int fogMode;
 
 void initUniforms();
 glm::vec3 sunDirection(float hours);   // direction towards the sun (world space)
@@ -71,12 +75,13 @@ void applyFog();
 // ==============================================================================================================
 
 extern gps::Shader skyboxShader;
-extern GLuint daySkyTexture, nightSkyTexture;
+extern gps::SkyBox daySky, nightSky;   // SkyBox.hpp: the cube maps (and the cube they are drawn on)
 const int DAY_SKY_TEXTURE_UNIT = 6;        // units 0-2: the models' textures, 5: the shadow map
 const int NIGHT_SKY_TEXTURE_UNIT = 7;
 const float NIGHT_SKY_BRIGHTNESS = 0.14f;  // the night photo is exposed for the stars: much darker in the scene
 
 void initSkybox();
+void setSkyUniforms(gps::Shader& shader);   // the skies, their blend and rotation, for a shader in use
 void bindSkyTexture();   // the skies, their blend and rotation, for the main shader (fog, water)
 void renderSkybox();     // after the opaque objects: only the pixels they left empty are drawn
 
@@ -100,7 +105,6 @@ extern bool shadowsEnabled;
 extern bool showShadowMap;              // preview of the cascades in the UI
 extern GLuint depthMapFBO, depthMapTexture;   // depth texture array, one layer per cascade
 extern gps::Shader depthMapShader;
-extern GLint depthModelLoc, depthLightSpaceLoc;    // in depthMapShader
 extern glm::mat4 lightSpaceMatrices[SHADOW_CASCADES];
 extern GLuint shadowPreviewTexture[SHADOW_CASCADES];   // the cascades in grayscale, for the UI
 extern bool depthPass;                  // true while drawing into a shadow map

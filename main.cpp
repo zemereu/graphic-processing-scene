@@ -16,6 +16,9 @@
 #include "PostProcess.hpp"
 #include "Environment.hpp"
 #include "Controls.hpp"
+#include "Collision.hpp"
+#include "Tour.hpp"
+#include "UI.hpp"
 
 #ifdef _WIN32
 // on laptops with two GPUs, ask the driver to run this program on the dedicated one

@@ -1,9 +1,9 @@
 // Shared state of the program: the window, the camera with its view / projection matrices, the frame time,
-// the keys held down and the main shader (basic.vert / basic.frag) with the locations of its uniforms.
+// the keys held down and the main shader (basic.vert / basic.frag).
 // Every other module includes this header.
 #pragma once
 
-#include "Window.h"
+#include "Window.hpp"
 #include "Shader.hpp"
 #include "Camera.hpp"
 #include "Model3D.hpp"
@@ -38,32 +38,19 @@ extern float deltaTime;   // seconds since the previous frame
 // keyboard: true while the key is held down
 extern GLboolean pressedKeys[1024];
 
-// the main shader and the locations of its uniforms
+// the main shader (basic.vert / basic.frag)
 extern gps::Shader myBasicShader;
-extern GLint modelLoc;
-extern GLint viewLoc;
-extern GLint projectionLoc;
-extern GLint normalMatrixLoc;
-extern GLint lightDirLoc;
-extern GLint lightColorLoc;
-extern GLint numPointLightsLoc;
-extern GLint pointLightPosLoc;
-extern GLint pointLightColorLoc;
-extern GLint emissiveColorLoc;
-extern GLint paintColorLoc;
-extern GLint surfaceModeLoc, timeLoc;  // terrain / water shading modes (basic.frag), time for the waves
-extern GLint numSpotLightsLoc;
-extern GLint spotLightPosLoc;
-extern GLint spotLightDirLoc;
-extern GLint spotLightColorLoc;
-extern GLint spotCutOffLoc;
-extern GLint spotOuterCutOffLoc;
-extern GLint flatShadingLoc;
-extern GLint fogDensityLoc;
-extern GLint lightSpaceTrMatrixLoc, shadowMapLoc, shadowsEnabledLoc;   // shadow mapping
 
 GLenum glCheckError_(const char* file, int line);
 #define glCheckError() glCheckError_(__FILE__, __LINE__)
 
+// render targets: a texture to draw into (no mipmaps, clamped at the edges) with its framebuffer; a depth
+// renderbuffer added to a framebuffer (when the depth is only needed for the depth test); both deleted (0 = none)
+void createTarget(GLuint& fbo, GLuint& texture, int width, int height, GLenum format, GLenum filter = GL_LINEAR);
+void attachDepthBuffer(GLuint fbo, GLuint& renderbuffer, int width, int height);
+void deleteTarget(GLuint& fbo, GLuint& texture);
+
 // sends the camera's view matrix to the main shader
 void uploadView();
+// where the view matrix looks from (the translation of its inverse); in the reflection pass, the mirrored camera
+glm::vec3 cameraPosition();

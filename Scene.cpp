@@ -1,6 +1,6 @@
 #include "Scene.hpp"
 #include "Lighting.hpp"   // the street lamps and the floodlights of the layout
-#include "Controls.hpp"   // the loading screen
+#include "UI.hpp"   // the loading screen
 #include "Environment.hpp"   // the wind (flags)
 
 
@@ -85,7 +85,7 @@ float ferrisAngle = 0.0f;
 Placement satuMarePlace{ { 0.0f, 0.0f, 60.0f }, 0.0f };
 Placement genexPlace{ { -420.0f, 0.0f, 196.0f }, 0.0f };
 Placement panoramaPlace{ { -100.0f, 70.0f, -520.0f }, 0.0f };
-Placement motherlandPlace{ { 450.0f, 35.0f, -150.0f }, 0.0f };
+Placement motherlandPlace{ { 450.0f, 35.0f, -150.0f }, -90.0f };   // facing south, the town
 Placement romanitaPlace{ { 200.0f, 0.0f, 280.0f }, 0.0f };
 Placement powerPlantPlace{ { -780.0f, 0.0f, 70.0f }, 0.0f };
 Placement dugaPlace{ { -700.0f, 0.0f, -330.0f }, 0.0f };
@@ -165,7 +165,6 @@ glm::mat4 placed(const Placement& p) {
     return glm::rotate(m, glm::radians(p.yaw), glm::vec3(0.0f, 1.0f, 0.0f));
 }
 
-// one line per object: <name> x y z yaw  |  lamp x y z  |  floodlight x y z  target_x target_y target_z
 // a placement of layout.txt by its name (nullptr: not one of them)
 static Placement* placementNamed(const std::string& name) {
     std::pair<const char*, Placement*> places[] = {
@@ -231,17 +230,13 @@ static void updateFlags() {
     }
 }
 
+// layout.txt: one line per object: <name> x y z yaw  |  lamp x y z  |  floodlight x y z  target_x target_y target_z
 void loadLayout(const char* path) {
     std::ifstream in(path);
     if (!in) {
         std::cerr << "Could not open " << path << ", the default layout is used" << std::endl;
         return;
     }
-    std::pair<const char*, Placement*> places[] = {
-        { "satu_mare", &satuMarePlace }, { "genex", &genexPlace }, { "panorama", &panoramaPlace },
-        { "motherland", &motherlandPlace }, { "romanita", &romanitaPlace }, { "power_plant", &powerPlantPlace },
-        { "duga", &dugaPlace }, { "pripyat", &pripyatPlace }, { "ferris_wheel", &ferrisPlace },
-        { "telefoane", &telefoanePlace } };
     std::vector<glm::vec3> lamps;
     std::vector<SpotLight> spots;
     std::string name;
@@ -258,11 +253,9 @@ void loadLayout(const char* path) {
         } else {
             float yaw;
             in >> yaw;
-            bool known = false;
-            for (auto& place : places) {
-                if (name == place.first) { *place.second = { p, yaw }; known = true; }
-            }
-            if (!known) std::cerr << path << ": unknown object " << name << std::endl;
+            Placement* place = placementNamed(name);
+            if (place) *place = { p, yaw };
+            else std::cerr << path << ": unknown object " << name << std::endl;
         }
     }
     if (!lamps.empty()) LAMP_POSITIONS = lamps;

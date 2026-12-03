@@ -2,7 +2,7 @@
 #include "Renderer.hpp"
 #include "Lighting.hpp"
 #include "Environment.hpp"
-#include "Controls.hpp"
+#include "Tour.hpp"
 
 #include <random>
 #include <cmath>
@@ -29,18 +29,7 @@ void initPostProcess() {
     exposureShader.loadShader("shaders/screen.vert", "shaders/exposure.frag");
 
     // auto exposure: the adapted luminance, 1x1, one value per frame (it survives window resizes)
-    for (int i = 0; i < 2; i++) {
-        glGenTextures(1, &adaptedTexture[i]);
-        glBindTexture(GL_TEXTURE_2D, adaptedTexture[i]);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, 1, 1, 0, GL_RED, GL_FLOAT, nullptr);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        glGenFramebuffers(1, &adaptedFBO[i]);
-        glBindFramebuffer(GL_FRAMEBUFFER, adaptedFBO[i]);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, adaptedTexture[i], 0);
-    }
-    glBindTexture(GL_TEXTURE_2D, 0);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    for (int i = 0; i < 2; i++) createTarget(adaptedFBO[i], adaptedTexture[i], 1, 1, GL_R32F, GL_NEAREST);
 
     // SSAO sample points: random directions in the hemisphere above the surface (z = along the normal), more of them
     // close to the point (they matter more: the nearby geometry is what occludes)
@@ -54,28 +43,10 @@ void initPostProcess() {
         ssaoKernel.push_back(s);
     }
     ssaoShader.useShaderProgram();
-    glUniform3fv(glGetUniformLocation(ssaoShader.shaderProgram, "kernel"), SSAO_SAMPLES, glm::value_ptr(ssaoKernel[0]));
+    ssaoShader.setVec3s("kernel", SSAO_SAMPLES, &ssaoKernel[0]);
 }
 
-// one half-resolution HDR texture + its framebuffer
-void createTarget(GLuint& fbo, GLuint& texture, int width, int height, GLenum format) {
-    glGenTextures(1, &texture);
-    glBindTexture(GL_TEXTURE_2D, texture);
-    glTexImage2D(GL_TEXTURE_2D, 0, format, width, height, 0, GL_RGBA, GL_FLOAT, nullptr);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glGenFramebuffers(1, &fbo);
-    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
-    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-        std::cerr << "A post-processing framebuffer is incomplete" << std::endl;
-    }
-    glBindTexture(GL_TEXTURE_2D, 0);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-}
-
+// the half-resolution targets of the effects (made again when the window changes size)
 void createPostProcessBuffers(int width, int height) {
     int w = glm::max(width / 2, 1), h = glm::max(height / 2, 1);
     for (int i = 0; i < 2; i++) {
@@ -91,12 +62,6 @@ void createPostProcessBuffers(int width, int height) {
     glBindTexture(GL_TEXTURE_2D, 0);
 }
 
-void deleteTarget(GLuint& fbo, GLuint& texture) {
-    if (fbo) glDeleteFramebuffers(1, &fbo);
-    if (texture) glDeleteTextures(1, &texture);
-    fbo = texture = 0;
-}
-
 void deletePostProcessBuffers() {
     for (int i = 0; i < 2; i++) {
         deleteTarget(bloomFBO[i], bloomTexture[i]);
@@ -105,10 +70,6 @@ void deletePostProcessBuffers() {
     deleteTarget(godRaysFBO, godRaysTexture);
     for (int i = 0; i < 2; i++) deleteTarget(volumetricFBO[i], volumetricTexture[i]);
     deleteTarget(luminanceFBO, luminanceTexture);
-}
-
-void resetExposure() {
-    exposureSnap = true;
 }
 
 void drawFullscreen() {
@@ -127,21 +88,18 @@ void bindTexture(int unit, GLuint texture) {
 // ambient light reaches the pixel. Then a blur removes the noise of the random rotations.
 void renderSSAO() {
     ssaoShader.useShaderProgram();
-    GLuint program = ssaoShader.shaderProgram;
-    glUniform1i(glGetUniformLocation(program, "depthTexture"), 0);
-    glUniform1i(glGetUniformLocation(program, "image"), 1);
-    glUniformMatrix4fv(glGetUniformLocation(program, "projection"), 1, GL_FALSE, glm::value_ptr(projection));
-    glUniformMatrix4fv(glGetUniformLocation(program, "invProjection"), 1, GL_FALSE,
-        glm::value_ptr(glm::inverse(projection)));
-    glUniform1f(glGetUniformLocation(program, "radius"), SSAO_RADIUS);
-    glUniform2f(glGetUniformLocation(program, "texelSize"), 1.0f / glm::max(sceneWidth / 2, 1),
-        1.0f / glm::max(sceneHeight / 2, 1));
+    ssaoShader.setInt("depthTexture", 0);
+    ssaoShader.setInt("image", 1);
+    ssaoShader.setMat4("projection", projection);
+    ssaoShader.setMat4("invProjection", glm::inverse(projection));
+    ssaoShader.setFloat("radius", SSAO_RADIUS);
+    ssaoShader.setVec2("texelSize", glm::vec2(1.0f / glm::max(sceneWidth / 2, 1), 1.0f / glm::max(sceneHeight / 2, 1)));
     bindTexture(0, resolveDepthTexture);
 
-    glUniform1i(glGetUniformLocation(program, "mode"), 0);
+    ssaoShader.setInt("mode", 0);
     glBindFramebuffer(GL_FRAMEBUFFER, ssaoFBO[0]);
     drawFullscreen();
-    glUniform1i(glGetUniformLocation(program, "mode"), 1);
+    ssaoShader.setInt("mode", 1);
     bindTexture(1, ssaoTexture[0]);
     glBindFramebuffer(GL_FRAMEBUFFER, ssaoFBO[1]);
     drawFullscreen();
@@ -162,13 +120,12 @@ float sunOnScreen(glm::vec2& screenPos) {
 // sky: depth = 1); buildings and trees in front of the sun interrupt it, so the light comes out in shafts
 void renderGodRays(float intensity, const glm::vec2& sunPos) {
     godRaysShader.useShaderProgram();
-    GLuint program = godRaysShader.shaderProgram;
-    glUniform1i(glGetUniformLocation(program, "sceneTexture"), 0);
-    glUniform1i(glGetUniformLocation(program, "depthTexture"), 1);
-    glUniform2fv(glGetUniformLocation(program, "sunPosition"), 1, glm::value_ptr(sunPos));
-    glUniform1f(glGetUniformLocation(program, "intensity"), intensity);
-    glUniform1f(glGetUniformLocation(program, "aspect"), (float)sceneWidth / (float)glm::max(sceneHeight, 1));
-    glUniform1i(glGetUniformLocation(program, "samples"), GOD_RAY_SAMPLES);
+    godRaysShader.setInt("sceneTexture", 0);
+    godRaysShader.setInt("depthTexture", 1);
+    godRaysShader.setVec2("sunPosition", sunPos);
+    godRaysShader.setFloat("intensity", intensity);
+    godRaysShader.setFloat("aspect", (float)sceneWidth / (float)glm::max(sceneHeight, 1));
+    godRaysShader.setInt("samples", GOD_RAY_SAMPLES);
     bindTexture(0, resolveTexture);
     bindTexture(1, resolveDepthTexture);
     glBindFramebuffer(GL_FRAMEBUFFER, godRaysFBO);
@@ -178,28 +135,25 @@ void renderGodRays(float intensity, const glm::vec2& sunPos) {
 // bloom: the parts brighter than the threshold, blurred at half resolution, end up in bloomTexture[0]
 void renderBloom() {
     bloomShader.useShaderProgram();
-    GLuint program = bloomShader.shaderProgram;
-    glUniform1i(glGetUniformLocation(program, "image"), 0);
-    glUniform1f(glGetUniformLocation(program, "threshold"), BLOOM_THRESHOLD);
-    GLint modeLoc = glGetUniformLocation(program, "mode");
-    GLint directionLoc = glGetUniformLocation(program, "direction");
+    bloomShader.setInt("image", 0);
+    bloomShader.setFloat("threshold", BLOOM_THRESHOLD);
 
     // bright pass (the half-size target also averages 2x2 pixels)
     glBindFramebuffer(GL_FRAMEBUFFER, bloomFBO[0]);
-    glUniform1i(modeLoc, 0);
+    bloomShader.setInt("mode", 0);
     bindTexture(0, resolveTexture);
     drawFullscreen();
 
     // Gaussian blur, separable: horizontal into [1], vertical back into [0], repeated (each repeat widens the glow)
-    glUniform1i(modeLoc, 1);
+    bloomShader.setInt("mode", 1);
     glm::vec2 texel(1.0f / glm::max(sceneWidth / 2, 1), 1.0f / glm::max(sceneHeight / 2, 1));
     for (int i = 0; i < BLOOM_BLUR_PASSES; i++) {
         glBindFramebuffer(GL_FRAMEBUFFER, bloomFBO[1]);
-        glUniform2f(directionLoc, texel.x, 0.0f);
+        bloomShader.setVec2("direction", glm::vec2(texel.x, 0.0f));
         bindTexture(0, bloomTexture[0]);
         drawFullscreen();
         glBindFramebuffer(GL_FRAMEBUFFER, bloomFBO[0]);
-        glUniform2f(directionLoc, 0.0f, texel.y);
+        bloomShader.setVec2("direction", glm::vec2(0.0f, texel.y));
         bindTexture(0, bloomTexture[1]);
         drawFullscreen();
     }
@@ -208,16 +162,15 @@ void renderBloom() {
 // light beams: ray marching through the floodlights' cones and the lamps' glow, then a blur for the step noise
 void renderLightBeams() {
     volumetricShader.useShaderProgram();
-    GLuint program = volumetricShader.shaderProgram;
-    glUniform1i(glGetUniformLocation(program, "depthTexture"), 0);
-    glUniform1i(glGetUniformLocation(program, "spotShadowMaps"), 1);
-    glUniformMatrix4fv(glGetUniformLocation(program, "invProjection"), 1, GL_FALSE, glm::value_ptr(glm::inverse(projection)));
-    glUniformMatrix4fv(glGetUniformLocation(program, "invView"), 1, GL_FALSE, glm::value_ptr(glm::inverse(view)));
+    volumetricShader.setInt("depthTexture", 0);
+    volumetricShader.setInt("spotShadowMaps", 1);
+    volumetricShader.setMat4("invProjection", glm::inverse(projection));
+    volumetricShader.setMat4("invView", glm::inverse(view));
     // clear air scatters little; fog, rain and snow much more
     float density = 0.007f + (fogEnabled ? fogDensity * 8.0f : 0.0f) + ((rainEnabled || snowEnabled) ? 0.015f : 0.0f);
-    glUniform1f(glGetUniformLocation(program, "density"), density);
-    glUniform1f(glGetUniformLocation(program, "maxDistance"), LIGHT_BEAM_DISTANCE);
-    glUniform1i(glGetUniformLocation(program, "steps"), LIGHT_BEAM_STEPS);
+    volumetricShader.setFloat("density", density);
+    volumetricShader.setFloat("maxDistance", LIGHT_BEAM_DISTANCE);
+    volumetricShader.setInt("steps", LIGHT_BEAM_STEPS);
 
     std::vector<glm::vec3> spotPositions, spotDirections;
     for (const SpotLight& spot : SPOT_LIGHTS) {
@@ -225,19 +178,19 @@ void renderLightBeams() {
         spotDirections.push_back(glm::normalize(spot.target - spot.position));
     }
     int spots = floodlightsOn ? (int)glm::min(SPOT_LIGHTS.size(), (size_t)4) : 0;
-    glUniform1i(glGetUniformLocation(program, "numSpotLights"), spots);
-    glUniform3fv(glGetUniformLocation(program, "spotLightPos"), (GLsizei)spotPositions.size(), glm::value_ptr(spotPositions[0]));
-    glUniform3fv(glGetUniformLocation(program, "spotLightDir"), (GLsizei)spotDirections.size(), glm::value_ptr(spotDirections[0]));
-    glUniform3fv(glGetUniformLocation(program, "spotLightColor"), 1, glm::value_ptr(SPOT_COLOR));
-    glUniform1f(glGetUniformLocation(program, "spotCutOff"), cos(glm::radians(SPOT_INNER_ANGLE)));
-    glUniform1f(glGetUniformLocation(program, "spotOuterCutOff"), cos(glm::radians(SPOT_OUTER_ANGLE)));
-    glUniformMatrix4fv(glGetUniformLocation(program, "spotLightSpace"), 4, GL_FALSE, glm::value_ptr(spotLightSpaceMatrices[0]));
-    glUniform2f(glGetUniformLocation(program, "spotShadowNearFar"), SPOT_SHADOW_NEAR, SPOT_SHADOW_FAR);
+    volumetricShader.setInt("numSpotLights", spots);
+    volumetricShader.setVec3s("spotLightPos", (int)spotPositions.size(), &spotPositions[0]);
+    volumetricShader.setVec3s("spotLightDir", (int)spotDirections.size(), &spotDirections[0]);
+    volumetricShader.setVec3("spotLightColor", SPOT_COLOR);
+    volumetricShader.setFloat("spotCutOff", cos(glm::radians(SPOT_INNER_ANGLE)));
+    volumetricShader.setFloat("spotOuterCutOff", cos(glm::radians(SPOT_OUTER_ANGLE)));
+    volumetricShader.setMat4s("spotLightSpace", 4, &spotLightSpaceMatrices[0]);
+    volumetricShader.setVec2("spotShadowNearFar", glm::vec2(SPOT_SHADOW_NEAR, SPOT_SHADOW_FAR));
     std::vector<glm::vec3> lamps;
     for (const glm::vec3& base : LAMP_POSITIONS) lamps.push_back(base + glm::vec3(0.0f, LAMP_LIGHT_HEIGHT, 0.0f));
-    glUniform1i(glGetUniformLocation(program, "numPointLights"), nightMode ? (GLint)lamps.size() : 0);
-    glUniform3fv(glGetUniformLocation(program, "pointLightPos"), (GLsizei)lamps.size(), glm::value_ptr(lamps[0]));
-    glUniform3fv(glGetUniformLocation(program, "pointLightColor"), 1, glm::value_ptr(LAMP_COLOR));
+    volumetricShader.setInt("numPointLights", nightMode ? (GLint)lamps.size() : 0);
+    volumetricShader.setVec3s("pointLightPos", (int)lamps.size(), &lamps[0]);
+    volumetricShader.setVec3("pointLightColor", LAMP_COLOR);
     bindTexture(0, resolveDepthTexture);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D_ARRAY, spotShadowTexture);
@@ -247,16 +200,15 @@ void renderLightBeams() {
 
     // blur (the bloom's Gaussian): horizontal into [1], vertical back into [0]
     bloomShader.useShaderProgram();
-    glUniform1i(glGetUniformLocation(bloomShader.shaderProgram, "image"), 0);
-    glUniform1i(glGetUniformLocation(bloomShader.shaderProgram, "mode"), 1);
-    GLint directionLoc = glGetUniformLocation(bloomShader.shaderProgram, "direction");
+    bloomShader.setInt("image", 0);
+    bloomShader.setInt("mode", 1);
     glm::vec2 texel(1.0f / glm::max(sceneWidth / 2, 1), 1.0f / glm::max(sceneHeight / 2, 1));
     glBindFramebuffer(GL_FRAMEBUFFER, volumetricFBO[1]);
-    glUniform2f(directionLoc, texel.x, 0.0f);
+    bloomShader.setVec2("direction", glm::vec2(texel.x, 0.0f));
     bindTexture(0, volumetricTexture[0]);
     drawFullscreen();
     glBindFramebuffer(GL_FRAMEBUFFER, volumetricFBO[0]);
-    glUniform2f(directionLoc, 0.0f, texel.y);
+    bloomShader.setVec2("direction", glm::vec2(0.0f, texel.y));
     bindTexture(0, volumetricTexture[1]);
     drawFullscreen();
 }
@@ -265,10 +217,9 @@ void renderLightBeams() {
 // adapted value (1x1 texture, last frame -> this frame)
 void renderExposure() {
     exposureShader.useShaderProgram();
-    GLuint program = exposureShader.shaderProgram;
-    glUniform1i(glGetUniformLocation(program, "image"), 0);
-    glUniform1i(glGetUniformLocation(program, "previous"), 1);
-    glUniform1i(glGetUniformLocation(program, "mode"), 0);
+    exposureShader.setInt("image", 0);
+    exposureShader.setInt("previous", 1);
+    exposureShader.setInt("mode", 0);
     bindTexture(0, resolveTexture);
     glBindFramebuffer(GL_FRAMEBUFFER, luminanceFBO);
     drawFullscreen();
@@ -279,10 +230,10 @@ void renderExposure() {
     float lowestMip = floor(log2((float)glm::max(w, h)));
     int previous = adaptedCurrent;
     adaptedCurrent = 1 - adaptedCurrent;
-    glUniform1i(glGetUniformLocation(program, "mode"), 1);
-    glUniform1f(glGetUniformLocation(program, "lowestMip"), lowestMip);
-    glUniform1f(glGetUniformLocation(program, "deltaTime"), deltaTime);
-    glUniform1i(glGetUniformLocation(program, "snap"), exposureSnap);
+    exposureShader.setInt("mode", 1);
+    exposureShader.setFloat("lowestMip", lowestMip);
+    exposureShader.setFloat("deltaTime", deltaTime);
+    exposureShader.setInt("snap", exposureSnap);
     bindTexture(1, adaptedTexture[previous]);
     glBindFramebuffer(GL_FRAMEBUFFER, adaptedFBO[adaptedCurrent]);
     glViewport(0, 0, 1, 1);
@@ -328,12 +279,11 @@ void renderScreenQuad() {
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL); // the wireframe/points view modes apply to the scene, not to this copy
     glDisable(GL_DEPTH_TEST);
     screenShader.useShaderProgram();
-    GLuint program = screenShader.shaderProgram;
     bool active = postProcessActive();
-    glUniform1i(glGetUniformLocation(program, "screenTexture"), 0);
-    glUniform1i(glGetUniformLocation(program, "bloomTexture"), 1);
-    glUniform1i(glGetUniformLocation(program, "godRaysTexture"), 2);
-    glUniform1i(glGetUniformLocation(program, "ssaoTexture"), 3);
+    screenShader.setInt("screenTexture", 0);
+    screenShader.setInt("bloomTexture", 1);
+    screenShader.setInt("godRaysTexture", 2);
+    screenShader.setInt("ssaoTexture", 3);
     bindTexture(0, resolveTexture);
     bindTexture(1, bloomTexture[0]);
     bindTexture(2, godRaysTexture);
@@ -341,19 +291,19 @@ void renderScreenQuad() {
     bindTexture(4, adaptedTexture[adaptedCurrent]);
     bindTexture(5, volumetricTexture[0]);
     glActiveTexture(GL_TEXTURE0);
-    glUniform1i(glGetUniformLocation(program, "adaptedTexture"), 4);
-    glUniform1i(glGetUniformLocation(program, "lightBeamsTexture"), 5);
-    glUniform1f(glGetUniformLocation(program, "lightBeamsStrength"), lightBeamsDrawn ? 1.0f : 0.0f);
-    glUniform1i(glGetUniformLocation(program, "autoExposure"), active && autoExposureEnabled);
-    glUniform1f(glGetUniformLocation(program, "exposureKey"), EXPOSURE_KEY);
-    glUniform2f(glGetUniformLocation(program, "exposureLimits"), MIN_EXPOSURE, MAX_EXPOSURE);
-    glUniform1f(glGetUniformLocation(program, "bloomStrength"), (active && bloomEnabled) ? BLOOM_STRENGTH : 0.0f);
-    glUniform1f(glGetUniformLocation(program, "godRaysStrength"), godRaysIntensity > 0.0f ? GOD_RAYS_STRENGTH : 0.0f);
-    glUniform1f(glGetUniformLocation(program, "ssaoStrength"), (active && ssaoEnabled) ? SSAO_STRENGTH : 0.0f);
-    glUniform1f(glGetUniformLocation(program, "exposure"), EXPOSURE);
-    glUniform1f(glGetUniformLocation(program, "fade"), screenFade);
-    glUniform1f(glGetUniformLocation(program, "gloom"), gloomFilter);
-    glUniform1f(glGetUniformLocation(program, "grainSeed"), (float)fmod(glfwGetTime() * 7.13, 100.0));
+    screenShader.setInt("adaptedTexture", 4);
+    screenShader.setInt("lightBeamsTexture", 5);
+    screenShader.setFloat("lightBeamsStrength", lightBeamsDrawn ? 1.0f : 0.0f);
+    screenShader.setInt("autoExposure", active && autoExposureEnabled);
+    screenShader.setFloat("exposureKey", EXPOSURE_KEY);
+    screenShader.setVec2("exposureLimits", glm::vec2(MIN_EXPOSURE, MAX_EXPOSURE));
+    screenShader.setFloat("bloomStrength", (active && bloomEnabled) ? BLOOM_STRENGTH : 0.0f);
+    screenShader.setFloat("godRaysStrength", godRaysIntensity > 0.0f ? GOD_RAYS_STRENGTH : 0.0f);
+    screenShader.setFloat("ssaoStrength", (active && ssaoEnabled) ? SSAO_STRENGTH : 0.0f);
+    screenShader.setFloat("exposure", EXPOSURE);
+    screenShader.setFloat("fade", screenFade);
+    screenShader.setFloat("gloom", gloomFilter);
+    screenShader.setFloat("grainSeed", (float)fmod(glfwGetTime() * 7.13, 100.0));
     drawFullscreen();
     glEnable(GL_DEPTH_TEST);
     applyViewMode();

@@ -78,18 +78,10 @@ uniform float wetness;
 // snow: 0 = none, 1 = everything facing the sky is white (grows while it snows, melts after; Environment.cpp)
 uniform float snowCover;
 uniform int groundUse;   // 1: a road (the traffic clears the snow: slush), 2: a sidewalk / path (trodden snow)
-// fog
-uniform float fogDensity;   // 0 = no fog
-// the skies (see skybox.frag): give the fog its color and are what the water reflects
-uniform samplerCube daySky;
-uniform samplerCube nightSky;
-uniform float daylight;            // 1 = day, 0 = night
-uniform float daySkyAngle;         // radians
-uniform float nightSkyAngle;
-uniform float nightSkyBrightness;
-uniform vec3 sunDirection;         // the real sun (world space), also below the horizon
-uniform vec3 flashDirection;       // lightning: towards the flash (world space)
-uniform vec3 flashColor;           // 0 between flashes
+// the fog, the skies (they give the fog its color and are what the water and the windows reflect), noise
+#include "common/fog.glsl"
+#include "common/sky.glsl"
+#include "common/noise.glsl"
 
 const float ambientStrength = 0.2f;
 const float SKY_AMBIENT = 0.5f;          // how much of the sky's light reaches a surface as ambient
@@ -173,53 +165,6 @@ float computeShadow(vec3 lightDirEye)
         shadow = mix(shadow, next, (d - blendStart) / (end - blendStart));
     }
     return shadow;
-}
-
-// the sky in a direction (world space): the two photos blended by daylight, each turned so the glow of the
-// sun / moon in it follows the light (same functions as in skybox.frag)
-vec3 rotateY(vec3 d, float angle)
-{
-    float c = cos(angle), s = sin(angle);
-    return vec3(c * d.x - s * d.z, d.y, s * d.x + c * d.z);
-}
-
-vec3 skyColor(vec3 dir, float lod)
-{
-    vec3 day = textureLod(daySky, rotateY(dir, daySkyAngle), lod).rgb;
-    // the photo stops at white, the real sun is far brighter: an HDR sun disk + halo where the sun really is, so it
-    // (and its reflection in the water) glows through the bloom; gone once it sets; not in the blurred haze
-    if (lod < 0.5f) {
-        float s = max(dot(dir, sunDirection), 0.0f);
-        float visible = smoothstep(-0.02f, 0.02f, sunDirection.y);
-        day += visible * vec3(1.0f, 0.85f, 0.6f) * (8.0f * pow(s, 4000.0f) + 0.6f * pow(s, 300.0f));
-    }
-    vec3 night = textureLod(nightSky, rotateY(dir, nightSkyAngle), lod).rgb * nightSkyBrightness;
-    // lightning: the clouds light up, most around the flash
-    vec3 flash = flashColor * (0.15f + 0.6f * pow(max(dot(dir, flashDirection), 0.0f), 6.0f));
-    return mix(night, day, daylight) + flash;
-}
-
-// haze: the sky just above the horizon in this direction, blurred.
-// The fog takes this color, so a distant object fades into exactly the sky behind it.
-vec3 hazeColor(vec3 dir)
-{
-    vec2 h = dot(dir.xz, dir.xz) > 1e-6f ? normalize(dir.xz) : vec2(0.0f, 1.0f);
-    return skyColor(vec3(h.x, 0.06f, h.y), 5.0f);
-}
-
-// value noise (smoothly interpolated random values on a grid): where the puddles are
-float hash(vec2 p)
-{
-    return fract(sin(dot(p, vec2(127.1f, 311.7f))) * 43758.5453f);
-}
-
-float valueNoise(vec2 p)
-{
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    vec2 u = f * f * (3.0f - 2.0f * f);
-    return mix(mix(hash(i), hash(i + vec2(1.0f, 0.0f)), u.x),
-               mix(hash(i + vec2(0.0f, 1.0f)), hash(i + vec2(1.0f, 1.0f)), u.x), u.y);
 }
 
 // normal mapping without tangents in the vertex data: the tangent frame is rebuilt per pixel from the screen-space
@@ -498,9 +443,9 @@ void main()
         color += glint * lightColor * 3.0f * smoothstep(20.0f, 2.0f, length(fPosEye));
     }
 
-    // exponential squared fog: almost clear nearby, then thickens quickly with distance
+    // the fog: almost clear nearby, thicker with distance (fogMode: linear / exponential / exponential squared)
     float fragmentDistance = length(fPosEye);
-    float fogFactor = exp(-pow(fragmentDistance * fogDensity, 2.0f)); // 1 = no fog, 0 = only fog
+    float fogFactor = fogVisibility(fragmentDistance); // 1 = no fog, 0 = only fog
     vec3 viewDirWorld = transpose(mat3(view)) * (fPosEye / fragmentDistance);   // camera -> fragment
     color = mix(hazeColor(viewDirWorld), color, clamp(fogFactor, 0.0f, 1.0f));
 

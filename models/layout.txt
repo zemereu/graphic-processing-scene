@@ -6,7 +6,7 @@
 satu_mare 0 0 60 0
 genex -420 0 196 0
 panorama -100 70 -520 0
-motherland 450 35 -150 0
+motherland 450 35 -150 -90
 romanita 200 0 280 0
 power_plant -780 0 70 0
 duga -700 0 -330 0

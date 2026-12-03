@@ -8,6 +8,10 @@
 
 #include "Shader.hpp"
 
+#include <set>
+
+#include <glm/gtc/type_ptr.hpp>
+
 namespace gps {
     GLint Shader::location(GLuint program, const std::string& name) {
         static std::unordered_map<GLuint, std::unordered_map<std::string, GLint>> cache;
@@ -19,24 +23,86 @@ namespace gps {
         return loc;
     }
 
+    void Shader::setInt(const std::string& name, int value) const {
+        glUniform1i(location(shaderProgram, name), value);
+    }
+
+    void Shader::setFloat(const std::string& name, float value) const {
+        glUniform1f(location(shaderProgram, name), value);
+    }
+
+    void Shader::setVec2(const std::string& name, const glm::vec2& value) const {
+        glUniform2fv(location(shaderProgram, name), 1, glm::value_ptr(value));
+    }
+
+    void Shader::setVec3(const std::string& name, const glm::vec3& value) const {
+        glUniform3fv(location(shaderProgram, name), 1, glm::value_ptr(value));
+    }
+
+    void Shader::setVec4(const std::string& name, const glm::vec4& value) const {
+        glUniform4fv(location(shaderProgram, name), 1, glm::value_ptr(value));
+    }
+
+    void Shader::setMat3(const std::string& name, const glm::mat3& value) const {
+        glUniformMatrix3fv(location(shaderProgram, name), 1, GL_FALSE, glm::value_ptr(value));
+    }
+
+    void Shader::setMat4(const std::string& name, const glm::mat4& value) const {
+        glUniformMatrix4fv(location(shaderProgram, name), 1, GL_FALSE, glm::value_ptr(value));
+    }
+
+    void Shader::setFloats(const std::string& name, int count, const float* values) const {
+        glUniform1fv(location(shaderProgram, name), count, values);
+    }
+
+    void Shader::setVec3s(const std::string& name, int count, const glm::vec3* values) const {
+        glUniform3fv(location(shaderProgram, name), count, glm::value_ptr(values[0]));
+    }
+
+    void Shader::setMat4s(const std::string& name, int count, const glm::mat4* values) const {
+        glUniformMatrix4fv(location(shaderProgram, name), count, GL_FALSE, glm::value_ptr(values[0]));
+    }
+
+    // the folder of a file ("shaders/common/fog.glsl" -> "shaders/common/")
+    static std::string folderOf(const std::string& path) {
+        size_t slash = path.find_last_of("/\\");
+        return slash == std::string::npos ? std::string() : path.substr(0, slash + 1);
+    }
+
+    // GLSL has no #include: a line  #include "file"  is replaced here by the text of that file (its path relative
+    // to the file that includes it). Each file goes in only once, so two includes of the same file (directly or
+    // through another one) don't declare its uniforms and functions twice.
+    static std::string expandIncludes(const std::string& fileName, std::set<std::string>& included, int depth) {
+        std::ifstream shaderFile(fileName);
+        if (!shaderFile) {
+            std::cout << "Could not open the shader file " << fileName << std::endl;
+            return std::string();
+        }
+        std::stringstream result;
+        std::string line;
+        while (std::getline(shaderFile, line)) {
+            size_t start = line.find_first_not_of(" \t");
+            if (start != std::string::npos && line.compare(start, 8, "#include") == 0) {
+                size_t open = line.find('"', start);
+                size_t close = open == std::string::npos ? open : line.find('"', open + 1);
+                if (close == std::string::npos || depth > 8) {
+                    std::cout << "Bad #include in " << fileName << ": " << line << std::endl;
+                    continue;
+                }
+                std::string path = folderOf(fileName) + line.substr(open + 1, close - open - 1);
+                if (included.insert(path).second) {
+                    result << expandIncludes(path, included, depth + 1);
+                }
+                continue;
+            }
+            result << line << '\n';
+        }
+        return result.str();
+    }
+
     std::string Shader::readShaderFile(std::string fileName) {
-        std::ifstream shaderFile;
-        std::string shaderString;
-        
-        //open shader file
-        shaderFile.open(fileName);
-        
-        std::stringstream shaderStringStream;
-        
-        //read shader content into stream
-        shaderStringStream << shaderFile.rdbuf();
-        
-        //close shader file
-        shaderFile.close();
-        
-        //convert stream into GLchar array
-        shaderString = shaderStringStream.str();
-        return shaderString;
+        std::set<std::string> included;   // a new set for each shader: every shader gets its own copy of the files
+        return expandIncludes(fileName, included, 0);
     }
     
     void Shader::shaderCompileLog(GLuint shaderId) {

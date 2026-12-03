@@ -3,10 +3,11 @@
 #include "Renderer.hpp"
 #include "stb_image.h"
 #include "Scene.hpp"
-#include "Controls.hpp"
+#include "Collision.hpp"
 #include "miniaudio.h"   // the sounds
 
 #include <random>
+#include <algorithm>
 
 // ==============================================================================================================
 // Rain
@@ -21,8 +22,6 @@ bool rainEnabled = false;
 bool snowEnabled = false;
 float wetness = 0.0f;
 float snowCover = 0.0f;
-GLint wetnessLoc, snowCoverLoc;   // in myBasicShader
-GLint rainSnowLoc, rainFragSnowLoc;
 bool lightningEnabled = true;
 glm::vec3 flashDirection(0.0f, 1.0f, 0.0f);
 glm::vec3 flashColor(0.0f);
@@ -33,8 +32,14 @@ float windSpeed = 6.0f;        // meters per second
 float windDirection = 30.0f;   // degrees, 0 = blowing towards +X
 gps::Shader rainShader;
 GLuint rainVAO, rainVBO;
-GLint rainViewLoc, rainProjectionLoc, rainCameraPosLoc, rainTimeLoc, rainFallSpeedLoc, rainWindLoc;
-GLint rainAreaSizeLoc, rainAreaHeightLoc, rainDropLengthLoc, rainColorLoc;
+
+glm::vec2 windDirectionVector() {
+    return glm::vec2(cos(glm::radians(windDirection)), sin(glm::radians(windDirection)));
+}
+
+glm::vec2 windVelocity() {
+    return windSpeed * windDirectionVector();
+}
 
 void initRain() {
     // each drop: 2 vertices with the same random seed, w = 0 (bottom) / 1 (top)
@@ -55,21 +60,6 @@ void initRain() {
     glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, sizeof(glm::vec4), (GLvoid*)0);
     glEnableVertexAttribArray(0);
     glBindVertexArray(0);
-
-    GLuint program = rainShader.shaderProgram;
-    rainViewLoc = glGetUniformLocation(program, "view");
-    rainProjectionLoc = glGetUniformLocation(program, "projection");
-    rainCameraPosLoc = glGetUniformLocation(program, "cameraPos");
-    rainTimeLoc = glGetUniformLocation(program, "time");
-    rainFallSpeedLoc = glGetUniformLocation(program, "fallSpeed");
-    rainWindLoc = glGetUniformLocation(program, "wind");
-    rainAreaSizeLoc = glGetUniformLocation(program, "areaSize");
-    rainAreaHeightLoc = glGetUniformLocation(program, "areaHeight");
-    rainDropLengthLoc = glGetUniformLocation(program, "dropLength");
-    rainColorLoc = glGetUniformLocation(program, "rainColor");
-    rainSnowLoc = glGetUniformLocation(program, "snow");
-    wetnessLoc = glGetUniformLocation(myBasicShader.shaderProgram, "wetness");
-    snowCoverLoc = glGetUniformLocation(myBasicShader.shaderProgram, "snowCover");
 }
 
 // brightness of a flash t seconds after the strike: three quick flickers, each fading fast
@@ -94,8 +84,8 @@ void updateWeather() {
         snowCover = glm::max(snowCover - deltaTime / SNOW_MELT_TIME, 0.0f);
     }
     myBasicShader.useShaderProgram();
-    glUniform1f(wetnessLoc, wetness);
-    glUniform1f(snowCoverLoc, snowCover);
+    myBasicShader.setFloat("wetness", wetness);
+    myBasicShader.setFloat("snowCover", snowCover);
 
     // lightning: a random delay until the next strike, then a random spot in the sky
     std::uniform_real_distribution<float> random01(0.0f, 1.0f);
@@ -128,25 +118,25 @@ void renderRain() {
     bool snow = snowEnabled;
 
     rainShader.useShaderProgram();
-    glm::vec3 cameraPos = glm::vec3(glm::inverse(view)[3]); // camera position = translation of the inverse view
-    glm::vec2 wind = windSpeed * glm::vec2(cos(glm::radians(windDirection)), sin(glm::radians(windDirection)));
+    glm::vec3 cameraPos = cameraPosition();
+    glm::vec2 wind = windVelocity();
     // drops reflect the sky: lighter by day, dim at night
     glm::vec4 color = nightMode ? glm::vec4(0.45f, 0.5f, 0.6f, 0.35f) : glm::vec4(0.8f, 0.85f, 0.9f, 0.45f);
     if (snow) {   // white flakes, lit by the day / the street lamps at night
         color = nightMode ? glm::vec4(0.55f, 0.57f, 0.62f, 0.8f) : glm::vec4(0.95f, 0.96f, 1.0f, 0.9f);
     }
 
-    glUniformMatrix4fv(rainViewLoc, 1, GL_FALSE, glm::value_ptr(view));
-    glUniformMatrix4fv(rainProjectionLoc, 1, GL_FALSE, glm::value_ptr(projection));
-    glUniform3fv(rainCameraPosLoc, 1, glm::value_ptr(cameraPos));
-    glUniform1f(rainTimeLoc, (float)glfwGetTime());
-    glUniform1f(rainFallSpeedLoc, snow ? SNOW_FALL_SPEED : RAIN_FALL_SPEED);
-    glUniform1i(rainSnowLoc, snow);
-    glUniform2fv(rainWindLoc, 1, glm::value_ptr(wind));
-    glUniform1f(rainAreaSizeLoc, RAIN_AREA_SIZE);
-    glUniform1f(rainAreaHeightLoc, RAIN_AREA_HEIGHT);
-    glUniform1f(rainDropLengthLoc, RAIN_DROP_LENGTH);
-    glUniform4fv(rainColorLoc, 1, glm::value_ptr(color));
+    rainShader.setMat4("view", view);
+    rainShader.setMat4("projection", projection);
+    rainShader.setVec3("cameraPos", cameraPos);
+    rainShader.setFloat("time", (float)glfwGetTime());
+    rainShader.setFloat("fallSpeed", snow ? SNOW_FALL_SPEED : RAIN_FALL_SPEED);
+    rainShader.setInt("snow", snow);
+    rainShader.setVec2("wind", wind);
+    rainShader.setFloat("areaSize", RAIN_AREA_SIZE);
+    rainShader.setFloat("areaHeight", RAIN_AREA_HEIGHT);
+    rainShader.setFloat("dropLength", RAIN_DROP_LENGTH);
+    rainShader.setVec4("rainColor", color);
 
     // transparent: blend over the scene, test against its depth (no rain inside buildings),
     // but don't write depth, so drops never hide each other
@@ -198,35 +188,18 @@ void initGrass() {
     tuftShader.loadShader("shaders/grass_tuft.vert", "shaders/grass_tuft.frag");
 
     // the grass map: red = is this grass ground, green = height of the highest surface (meters)
-    glGenTextures(1, &grassMapTexture);
-    glBindTexture(GL_TEXTURE_2D, grassMapTexture);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RG16F, GRASS_MAP_SIZE, GRASS_MAP_SIZE, 0, GL_RG, GL_FLOAT, nullptr);
-    // nearest: blending a grass texel with a building's roof would lift blades into the air at its edge
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glBindTexture(GL_TEXTURE_2D, 0);
-    glGenRenderbuffers(1, &grassMapDepthRBO);
-    glBindRenderbuffer(GL_RENDERBUFFER, grassMapDepthRBO);
-    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, GRASS_MAP_SIZE, GRASS_MAP_SIZE);
-    glBindRenderbuffer(GL_RENDERBUFFER, 0);
-    glGenFramebuffers(1, &grassMapFBO);
-    glBindFramebuffer(GL_FRAMEBUFFER, grassMapFBO);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, grassMapTexture, 0);
-    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, grassMapDepthRBO);
-    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-        std::cerr << "The grass map framebuffer is incomplete" << std::endl;
-    }
+    // (nearest: blending a grass texel with a building's roof would lift blades into the air at its edge)
+    createTarget(grassMapFBO, grassMapTexture, GRASS_MAP_SIZE, GRASS_MAP_SIZE, GL_RG16F, GL_NEAREST);
+    attachDepthBuffer(grassMapFBO, grassMapDepthRBO, GRASS_MAP_SIZE, GRASS_MAP_SIZE);
 
     // draw the whole scene once from above (the objects are static enough: the grass map is made only once)
+    glBindFramebuffer(GL_FRAMEBUFFER, grassMapFBO);
     glViewport(0, 0, GRASS_MAP_SIZE, GRASS_MAP_SIZE);
     glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glDisable(GL_CULL_FACE);   // from above, some surfaces are seen from their back
     grassMaskShader.useShaderProgram();
-    glUniformMatrix4fv(glGetUniformLocation(grassMaskShader.shaderProgram, "mapMatrix"), 1, GL_FALSE,
-        glm::value_ptr(grassMapMatrix()));
+    grassMaskShader.setMat4("mapMatrix", grassMapMatrix());
     depthPass = true;
     grassMaskPass = true;
     depthPassMatrix = grassMapMatrix();
@@ -290,38 +263,47 @@ void initGrass() {
 }
 
 // the uniforms the blades and the tufts share: camera, wind, snow, the grass map, the lights and the shadows
-static void setGrassUniforms(GLuint program, int grid, float spacing) {
-    glm::vec3 cameraPos = glm::vec3(glm::inverse(view)[3]);
-    glUniformMatrix4fv(glGetUniformLocation(program, "view"), 1, GL_FALSE, glm::value_ptr(view));
-    glUniformMatrix4fv(glGetUniformLocation(program, "projection"), 1, GL_FALSE, glm::value_ptr(projection));
-    glUniform3fv(glGetUniformLocation(program, "cameraPos"), 1, glm::value_ptr(cameraPos));
-    glUniform1f(glGetUniformLocation(program, "time"), (float)glfwGetTime());
-    glm::vec2 wind = windSpeed * glm::vec2(cos(glm::radians(windDirection)), sin(glm::radians(windDirection)));
-    glUniform2fv(glGetUniformLocation(program, "wind"), 1, glm::value_ptr(wind));
-    glUniform1i(glGetUniformLocation(program, "grid"), grid);
-    glUniform1f(glGetUniformLocation(program, "spacing"), spacing);
-    glUniform1f(glGetUniformLocation(program, "worldHalfSize"), WORLD_HALF_SIZE);
-    glUniform1f(glGetUniformLocation(program, "snowCover"), snowCover);
+static void setGrassUniforms(gps::Shader& shader, int grid, float spacing) {
+    glm::vec3 cameraPos = cameraPosition();
+    shader.setMat4("view", view);
+    shader.setMat4("projection", projection);
+    shader.setVec3("cameraPos", cameraPos);
+    shader.setFloat("time", (float)glfwGetTime());
+    glm::vec2 wind = windVelocity();
+    shader.setVec2("wind", wind);
+    shader.setInt("grid", grid);
+    shader.setFloat("spacing", spacing);
+    shader.setFloat("worldHalfSize", WORLD_HALF_SIZE);
+    shader.setFloat("snowCover", snowCover);
     // light: the sun / moon, the sky (ambient, darker at night), the street lamps
-    glUniform3fv(glGetUniformLocation(program, "lightDir"), 1, glm::value_ptr(glm::normalize(lightDir)));
-    glUniform3fv(glGetUniformLocation(program, "lightColor"), 1, glm::value_ptr(lightColor));
+    shader.setVec3("lightDir", glm::normalize(lightDir));
+    shader.setVec3("lightColor", lightColor);
     glm::vec3 ambient = glm::mix(glm::vec3(0.02f, 0.02f, 0.035f), glm::vec3(0.11f, 0.13f, 0.17f), dayFactor);
-    glUniform3fv(glGetUniformLocation(program, "ambientColor"), 1, glm::value_ptr(ambient));
+    shader.setVec3("ambientColor", ambient);
     std::vector<glm::vec3> lamps;
     for (const glm::vec3& base : LAMP_POSITIONS) lamps.push_back(base + glm::vec3(0.0f, LAMP_LIGHT_HEIGHT, 0.0f));
-    glUniform1i(glGetUniformLocation(program, "numPointLights"), nightMode ? (GLint)lamps.size() : 0);
-    glUniform3fv(glGetUniformLocation(program, "pointLightPos"), (GLsizei)lamps.size(), glm::value_ptr(lamps[0]));
-    glUniform3fv(glGetUniformLocation(program, "pointLightColor"), 1, glm::value_ptr(LAMP_COLOR));
+    shader.setInt("numPointLights", nightMode ? (GLint)lamps.size() : 0);
+    shader.setVec3s("pointLightPos", (int)lamps.size(), &lamps[0]);
+    shader.setVec3("pointLightColor", LAMP_COLOR);
     // the shadows: the cascades are already bound by the main pass (bindShadowMaps), same uniforms
-    glUniform1i(glGetUniformLocation(program, "shadowsEnabled"), shadowsEnabled);
-    glUniform1i(glGetUniformLocation(program, "shadowMap"), SHADOW_MAP_TEXTURE_UNIT);
-    glUniformMatrix4fv(glGetUniformLocation(program, "lightSpaceMatrices"), SHADOW_CASCADES, GL_FALSE,
-        glm::value_ptr(lightSpaceMatrices[0]));
-    glUniform1fv(glGetUniformLocation(program, "cascadeSplits"), SHADOW_CASCADES + 1, CASCADE_SPLITS);
+    shader.setInt("shadowsEnabled", shadowsEnabled);
+    shader.setInt("shadowMap", SHADOW_MAP_TEXTURE_UNIT);
+    shader.setMat4s("lightSpaceMatrices", SHADOW_CASCADES, &lightSpaceMatrices[0]);
+    shader.setFloats("cascadeSplits", SHADOW_CASCADES + 1, CASCADE_SPLITS);
     glActiveTexture(GL_TEXTURE0 + GRASS_MAP_TEXTURE_UNIT);
     glBindTexture(GL_TEXTURE_2D, grassMapTexture);
-    glUniform1i(glGetUniformLocation(program, "grassMap"), GRASS_MAP_TEXTURE_UNIT);
+    shader.setInt("grassMap", GRASS_MAP_TEXTURE_UNIT);
     glActiveTexture(GL_TEXTURE0);
+}
+
+// the fog on the grass: its density and formula, and the skies it takes its color from (Lighting: the Skybox)
+void setGrassFog(gps::Shader& shader) {
+    shader.setFloat("fogDensity", fogEnabled ? fogDensity : 0.0f);
+    shader.setInt("fogMode", fogMode);
+    shader.setInt("daySky", DAY_SKY_TEXTURE_UNIT);
+    shader.setInt("nightSky", NIGHT_SKY_TEXTURE_UNIT);
+    shader.setFloat("nightSkyBrightness", NIGHT_SKY_BRIGHTNESS);
+    setSkyUniforms(shader);
 }
 
 void renderGrass() {
@@ -329,19 +311,20 @@ void renderGrass() {
     glDisable(GL_CULL_FACE);   // a blade / a tuft is seen from both sides
 
     grassShader.useShaderProgram();
-    setGrassUniforms(grassShader.shaderProgram, grassGrid, GRASS_SPACING);
+    setGrassUniforms(grassShader, grassGrid, GRASS_SPACING);
+    setGrassFog(grassShader);
     glBindVertexArray(grassVAO);
     glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 7, grassGrid * grassGrid);
 
     if (tuftTexture != 0) {
         tuftShader.useShaderProgram();
-        GLuint program = tuftShader.shaderProgram;
-        setGrassUniforms(program, tuftGrid, TUFT_SPACING);
-        glUniform1f(glGetUniformLocation(program, "bladeRadius"), 0.5f * grassGrid * GRASS_SPACING);
-        glUniform1i(glGetUniformLocation(program, "flowersEnabled"), flowersEnabled);
+        setGrassUniforms(tuftShader, tuftGrid, TUFT_SPACING);
+        setGrassFog(tuftShader);
+        tuftShader.setFloat("bladeRadius", 0.5f * grassGrid * GRASS_SPACING);
+        tuftShader.setInt("flowersEnabled", flowersEnabled);
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, tuftTexture);
-        glUniform1i(glGetUniformLocation(program, "tuftTexture"), 0);
+        tuftShader.setInt("tuftTexture", 0);
         // the edges of the pictures: alpha to coverage (smooth with MSAA, no sorting needed), the alpha written is 1
         glEnable(GL_SAMPLE_ALPHA_TO_COVERAGE);
         glEnable(GL_SAMPLE_ALPHA_TO_ONE);
@@ -362,6 +345,7 @@ bool smokeEnabled = true;
 gps::Shader smokeShader;
 GLuint smokeVAO = 0, smokeQuadVBO = 0, smokeSeedVBO = 0;
 int smokeMaxParticles = 0;
+static std::vector<glm::vec4> smokeSeeds;   // the puffs' seeds, kept to sort them every frame
 
 // positions in the power plant model (models/power_plant), moved to where the plant stands
 const std::vector<SmokeEmitter> SMOKE_EMITTERS = {
@@ -381,7 +365,7 @@ void initSmoke() {
     for (const SmokeEmitter& e : SMOKE_EMITTERS) smokeMaxParticles = glm::max(smokeMaxParticles, e.particles);
     std::mt19937 rng(11);
     std::uniform_real_distribution<float> random01(0.0f, 1.0f);
-    std::vector<glm::vec4> seeds;
+    std::vector<glm::vec4>& seeds = smokeSeeds;
     for (int i = 0; i < smokeMaxParticles; i++) {
         seeds.push_back(glm::vec4(random01(rng), random01(rng), random01(rng), random01(rng)));
     }
@@ -395,43 +379,88 @@ void initSmoke() {
     glEnableVertexAttribArray(0);
     glGenBuffers(1, &smokeSeedVBO);
     glBindBuffer(GL_ARRAY_BUFFER, smokeSeedVBO);
-    glBufferData(GL_ARRAY_BUFFER, seeds.size() * sizeof(glm::vec4), seeds.data(), GL_STATIC_DRAW);
+    glBufferData(GL_ARRAY_BUFFER, seeds.size() * sizeof(glm::vec4), seeds.data(), GL_DYNAMIC_DRAW);
     glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(glm::vec4), (void*)0);
     glEnableVertexAttribArray(1);
     glVertexAttribDivisor(1, 1);   // one seed per particle, not per vertex
     glBindVertexArray(0);
 }
 
+// where a puff is now (its center): the same formula as smoke.vert
+glm::vec3 smokePuffPosition(const SmokeEmitter& e, const glm::vec3& source, const glm::vec4& seed, float time,
+                            const glm::vec2& wind) {
+    float age = glm::fract(time / e.lifetime + seed.x);
+    float t = age * e.lifetime;
+    glm::vec2 start = (glm::vec2(seed.y, seed.z) * 2.0f - 1.0f) * e.radius;
+    glm::vec3 p = source + glm::vec3(start.x, 0.0f, start.y);
+    p.y += e.riseSpeed * t * (1.0f - 0.4f * age);
+    p.x += wind.x * t * (0.3f + 0.7f * age);
+    p.z += wind.y * t * (0.3f + 0.7f * age);
+    p += glm::vec3(sin(t * 0.7f + seed.w * 20.0f), 0.3f * sin(t * 0.5f + seed.y * 10.0f),
+                   cos(t * 0.6f + seed.y * 20.0f)) * e.endSize * 0.25f * age;
+    return p;
+}
+
 void renderSmoke() {
     if (!smokeEnabled) return;
     smokeShader.useShaderProgram();
-    GLuint program = smokeShader.shaderProgram;
-    glUniformMatrix4fv(glGetUniformLocation(program, "view"), 1, GL_FALSE, glm::value_ptr(view));
-    glUniformMatrix4fv(glGetUniformLocation(program, "projection"), 1, GL_FALSE, glm::value_ptr(projection));
-    glUniform1f(glGetUniformLocation(program, "time"), (float)glfwGetTime());
-    glm::vec2 wind = windSpeed * glm::vec2(cos(glm::radians(windDirection)), sin(glm::radians(windDirection)));
-    glUniform2fv(glGetUniformLocation(program, "wind"), 1, glm::value_ptr(wind));
-    glUniform3fv(glGetUniformLocation(program, "lightColor"), 1, glm::value_ptr(lightColor));
-    glUniform1f(glGetUniformLocation(program, "dayFactor"), dayFactor);
-    glUniform1f(glGetUniformLocation(program, "fogDensity"), fogEnabled ? fogDensity : 0.0f);
+    smokeShader.setMat4("view", view);
+    smokeShader.setMat4("projection", projection);
+    float time = (float)glfwGetTime();
+    smokeShader.setFloat("time", time);
+    glm::vec2 wind = windVelocity();
+    smokeShader.setVec2("wind", wind);
+    smokeShader.setVec3("lightColor", lightColor);
+    smokeShader.setFloat("dayFactor", dayFactor);
+    smokeShader.setFloat("fogDensity", fogEnabled ? fogDensity : 0.0f);
+    smokeShader.setInt("fogMode", fogMode);
 
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glDepthMask(GL_FALSE);   // hidden by the buildings in front, but they don't hide each other
+    glDepthMask(GL_FALSE);   // hidden by the buildings in front; among themselves the order decides (sorted below)
     glDisable(GL_CULL_FACE);
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+    // transparent objects (Lab 12): drawn after the opaque ones, from the farthest to the nearest - the emitters,
+    // then the puffs of each one - so each puff blends over the ones behind it
+    glm::vec3 eye = cameraPosition();
+    std::vector<int> emitters;
+    std::vector<glm::vec3> sources;
+    for (int k = 0; k < (int)SMOKE_EMITTERS.size(); k++) {
+        emitters.push_back(k);
+        sources.push_back(glm::vec3(placed(powerPlantPlace) * glm::vec4(SMOKE_EMITTERS[k].position, 1.0f)));
+    }
+    std::sort(emitters.begin(), emitters.end(), [&](int a, int b) {
+        return glm::distance(sources[a], eye) > glm::distance(sources[b], eye);
+    });
+    std::vector<std::pair<float, int>> order;
+    std::vector<glm::vec4> sorted;
     glBindVertexArray(smokeVAO);
-    for (const SmokeEmitter& e : SMOKE_EMITTERS) {
-        glm::vec3 source = glm::vec3(placed(powerPlantPlace) * glm::vec4(e.position, 1.0f));
-        glUniform3fv(glGetUniformLocation(program, "source"), 1, glm::value_ptr(source));
-        glUniform1f(glGetUniformLocation(program, "sourceRadius"), e.radius);
-        glUniform1f(glGetUniformLocation(program, "lifetime"), e.lifetime);
-        glUniform1f(glGetUniformLocation(program, "riseSpeed"), e.riseSpeed);
-        glUniform1f(glGetUniformLocation(program, "startSize"), e.startSize);
-        glUniform1f(glGetUniformLocation(program, "endSize"), e.endSize);
-        glUniform3fv(glGetUniformLocation(program, "smokeColor"), 1, glm::value_ptr(e.color));
-        glUniform1f(glGetUniformLocation(program, "opacity"), e.opacity);
-        glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, glm::min(e.particles, smokeMaxParticles));
+    glBindBuffer(GL_ARRAY_BUFFER, smokeSeedVBO);
+    for (int k : emitters) {
+        const SmokeEmitter& e = SMOKE_EMITTERS[k];
+        const glm::vec3& source = sources[k];
+        int n = glm::min(e.particles, smokeMaxParticles);
+        order.clear();
+        for (int i = 0; i < n; i++) {
+            glm::vec3 p = smokePuffPosition(e, source, smokeSeeds[i], time, wind);
+            order.push_back({ glm::dot(p - eye, p - eye), i });
+        }
+        std::sort(order.begin(), order.end(), [](const std::pair<float, int>& a, const std::pair<float, int>& b) {
+            return a.first > b.first;
+        });
+        sorted.clear();
+        for (const auto& o : order) sorted.push_back(smokeSeeds[o.second]);
+        glBufferSubData(GL_ARRAY_BUFFER, 0, sorted.size() * sizeof(glm::vec4), sorted.data());
+
+        smokeShader.setVec3("source", source);
+        smokeShader.setFloat("sourceRadius", e.radius);
+        smokeShader.setFloat("lifetime", e.lifetime);
+        smokeShader.setFloat("riseSpeed", e.riseSpeed);
+        smokeShader.setFloat("startSize", e.startSize);
+        smokeShader.setFloat("endSize", e.endSize);
+        smokeShader.setVec3("smokeColor", e.color);
+        smokeShader.setFloat("opacity", e.opacity);
+        glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, n);
     }
     glBindVertexArray(0);
     glEnable(GL_CULL_FACE);
@@ -606,12 +635,12 @@ void renderBirds() {
     glBufferSubData(GL_ARRAY_BUFFER, 0, instances.size() * sizeof(BirdInstance), instances.data());
 
     birdShader.useShaderProgram();
-    GLuint program = birdShader.shaderProgram;
-    glUniformMatrix4fv(glGetUniformLocation(program, "view"), 1, GL_FALSE, glm::value_ptr(view));
-    glUniformMatrix4fv(glGetUniformLocation(program, "projection"), 1, GL_FALSE, glm::value_ptr(projection));
-    glUniform3fv(glGetUniformLocation(program, "lightColor"), 1, glm::value_ptr(lightColor));
-    glUniform1f(glGetUniformLocation(program, "dayFactor"), dayFactor);
-    glUniform1f(glGetUniformLocation(program, "fogDensity"), fogEnabled ? fogDensity : 0.0f);
+    birdShader.setMat4("view", view);
+    birdShader.setMat4("projection", projection);
+    birdShader.setVec3("lightColor", lightColor);
+    birdShader.setFloat("dayFactor", dayFactor);
+    birdShader.setFloat("fogDensity", fogEnabled ? fogDensity : 0.0f);
+    birdShader.setInt("fogMode", fogMode);
 
     glEnable(GL_BLEND);   // they fade in the fog
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);

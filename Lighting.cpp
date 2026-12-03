@@ -37,49 +37,33 @@ std::vector<SpotLight> SPOT_LIGHTS = { // max 4, see basic.frag
 };
 
 bool fogEnabled = true;
+int fogMode = FOG_EXP2;
 float fogDensity = 0.0012f;   // the world is 2 km wide: lighter fog than before
 
 void initUniforms() {
     myBasicShader.useShaderProgram();
     // nothing dithered out until an object asks for it (Renderer: renderObject)
-    glUniform1f(glGetUniformLocation(myBasicShader.shaderProgram, "ditherKeep"), 1.0f);
-
-    modelLoc = glGetUniformLocation(myBasicShader.shaderProgram, "model");
+    myBasicShader.setFloat("ditherKeep", 1.0f);
 
     // get view matrix for current camera
     view = myCamera.getViewMatrix();
-    viewLoc = glGetUniformLocation(myBasicShader.shaderProgram, "view");
     // send view matrix to shader
-    glUniformMatrix4fv(viewLoc, 1, GL_FALSE, glm::value_ptr(view));
-
-    normalMatrixLoc = glGetUniformLocation(myBasicShader.shaderProgram, "normalMatrix");
+    myBasicShader.setMat4("view", view);
 
     // create projection matrix
     projection = glm::perspective(glm::radians(45.0f),
         (float)myWindow.getWindowDimensions().width / (float)myWindow.getWindowDimensions().height,
         0.5f, 3000.0f);
-    projectionLoc = glGetUniformLocation(myBasicShader.shaderProgram, "projection");
     // send projection matrix to shader
-    glUniformMatrix4fv(projectionLoc, 1, GL_FALSE, glm::value_ptr(projection));
-
-    // the directional light (sun / moon): direction and color are set every frame by updateDayCycle()
-    lightDirLoc = glGetUniformLocation(myBasicShader.shaderProgram, "lightDir");
-    lightColorLoc = glGetUniformLocation(myBasicShader.shaderProgram, "lightColor");
+    myBasicShader.setMat4("projection", projection);
 
     // street lamps: positions are fixed, so they are sent once (world space)
     std::vector<glm::vec3> lightPositions;
     for (const glm::vec3& base : LAMP_POSITIONS) {
         lightPositions.push_back(base + glm::vec3(0.0f, LAMP_LIGHT_HEIGHT, 0.0f));
     }
-    pointLightPosLoc = glGetUniformLocation(myBasicShader.shaderProgram, "pointLightPos");
-    glUniform3fv(pointLightPosLoc, (GLsizei)lightPositions.size(), glm::value_ptr(lightPositions[0]));
-    pointLightColorLoc = glGetUniformLocation(myBasicShader.shaderProgram, "pointLightColor");
-    glUniform3fv(pointLightColorLoc, 1, glm::value_ptr(LAMP_COLOR));
-    numPointLightsLoc = glGetUniformLocation(myBasicShader.shaderProgram, "numPointLights");
-    emissiveColorLoc = glGetUniformLocation(myBasicShader.shaderProgram, "emissiveColor");
-    paintColorLoc = glGetUniformLocation(myBasicShader.shaderProgram, "paintColor");
-    surfaceModeLoc = glGetUniformLocation(myBasicShader.shaderProgram, "surfaceMode");
-    timeLoc = glGetUniformLocation(myBasicShader.shaderProgram, "time");
+    myBasicShader.setVec3s("pointLightPos", (int)lightPositions.size(), &lightPositions[0]);
+    myBasicShader.setVec3("pointLightColor", LAMP_COLOR);
 
     // floodlights: fixed, sent once (world space)
     std::vector<glm::vec3> spotPositions, spotDirections;
@@ -87,23 +71,15 @@ void initUniforms() {
         spotPositions.push_back(spot.position);
         spotDirections.push_back(glm::normalize(spot.target - spot.position));
     }
-    spotLightPosLoc = glGetUniformLocation(myBasicShader.shaderProgram, "spotLightPos");
-    glUniform3fv(spotLightPosLoc, (GLsizei)spotPositions.size(), glm::value_ptr(spotPositions[0]));
-    spotLightDirLoc = glGetUniformLocation(myBasicShader.shaderProgram, "spotLightDir");
-    glUniform3fv(spotLightDirLoc, (GLsizei)spotDirections.size(), glm::value_ptr(spotDirections[0]));
-    spotLightColorLoc = glGetUniformLocation(myBasicShader.shaderProgram, "spotLightColor");
-    glUniform3fv(spotLightColorLoc, 1, glm::value_ptr(SPOT_COLOR));
+    myBasicShader.setVec3s("spotLightPos", (int)spotPositions.size(), &spotPositions[0]);
+    myBasicShader.setVec3s("spotLightDir", (int)spotDirections.size(), &spotDirections[0]);
+    myBasicShader.setVec3("spotLightColor", SPOT_COLOR);
     // the shader compares cosines, so the angles are sent as cos(angle)
-    spotCutOffLoc = glGetUniformLocation(myBasicShader.shaderProgram, "spotCutOff");
-    glUniform1f(spotCutOffLoc, cos(glm::radians(SPOT_INNER_ANGLE)));
-    spotOuterCutOffLoc = glGetUniformLocation(myBasicShader.shaderProgram, "spotOuterCutOff");
-    glUniform1f(spotOuterCutOffLoc, cos(glm::radians(SPOT_OUTER_ANGLE)));
-    numSpotLightsLoc = glGetUniformLocation(myBasicShader.shaderProgram, "numSpotLights");
+    myBasicShader.setFloat("spotCutOff", cos(glm::radians(SPOT_INNER_ANGLE)));
+    myBasicShader.setFloat("spotOuterCutOff", cos(glm::radians(SPOT_OUTER_ANGLE)));
 
-    flatShadingLoc = glGetUniformLocation(myBasicShader.shaderProgram, "flatShading");
-    glUniform1i(flatShadingLoc, flatShading);
+    myBasicShader.setInt("flatShading", flatShading);
 
-    fogDensityLoc = glGetUniformLocation(myBasicShader.shaderProgram, "fogDensity");
     applyFog();
 
     updateDayCycle();
@@ -141,8 +117,8 @@ void updateDayCycle() {
     nightSkyAngle = atan2(moon.x, moon.z);
 
     myBasicShader.useShaderProgram();
-    glUniform3fv(lightDirLoc, 1, glm::value_ptr(lightDir));
-    glUniform3fv(lightColorLoc, 1, glm::value_ptr(lightColor));
+    myBasicShader.setVec3("lightDir", lightDir);
+    myBasicShader.setVec3("lightColor", lightColor);
 
     // the town's lights, one group after the other
     bool windows = dayFactor < 0.85f, lamps = dayFactor < 0.6f, floodlights = dayFactor < 0.4f;
@@ -161,8 +137,8 @@ void toggleDayNight() {
 
 void applyLighting() {
     myBasicShader.useShaderProgram();
-    glUniform1i(numPointLightsLoc, nightMode ? (GLint)LAMP_POSITIONS.size() : 0);
-    glUniform1i(numSpotLightsLoc, floodlightsOn ? (GLint)SPOT_LIGHTS.size() : 0);
+    myBasicShader.setInt("numPointLights", nightMode ? (GLint)LAMP_POSITIONS.size() : 0);
+    myBasicShader.setInt("numSpotLights", floodlightsOn ? (GLint)SPOT_LIGHTS.size() : 0);
     // background behind the skybox (only visible if the skybox fails to load); the fog color comes from the skybox
     glm::vec3 sky = nightMode ? NIGHT_SKY : DAY_SKY;
     glClearColor(sky.r, sky.g, sky.b, 1.0f);
@@ -170,7 +146,8 @@ void applyLighting() {
 
 void applyFog() {
     myBasicShader.useShaderProgram();
-    glUniform1f(fogDensityLoc, fogEnabled ? fogDensity : 0.0f);
+    myBasicShader.setFloat("fogDensity", fogEnabled ? fogDensity : 0.0f);
+    myBasicShader.setInt("fogMode", fogMode);
 }
 
 // ==============================================================================================================
@@ -178,89 +155,45 @@ void applyFog() {
 // ==============================================================================================================
 
 gps::Shader skyboxShader;
-GLuint daySkyTexture = 0, nightSkyTexture = 0;
-GLuint skyboxVAO = 0, skyboxVBO = 0;
-GLint skyViewLoc, skyProjectionLoc, skyFogDensityLoc;   // in skyboxShader
+gps::SkyBox daySky, nightSky;
 
 // the 6 faces in the order OpenGL numbers them: +X, -X, +Y, -Y, +Z, -Z
 // (made from the panoramas with tools/equirect_to_cubemap.py, rotated so the sun / moon glow is towards +Z)
-GLuint loadCubemap(const std::string& folder) {
-    const char* faces[6] = { "right", "left", "top", "bottom", "back", "front" };
-    GLuint texture;
-    glGenTextures(1, &texture);
-    glBindTexture(GL_TEXTURE_CUBE_MAP, texture);
-    for (int i = 0; i < 6; i++) {
-        std::string path = folder + "/" + faces[i] + ".jpg";
-        int width, height, channels;
-        unsigned char* data = stbi_load(path.c_str(), &width, &height, &channels, 4);
-        if (!data) {
-            std::cerr << "Skybox face failed to load: " << path << std::endl;
-            continue;
-        }
-        // sRGB photo: the GPU converts it to linear colors when sampling, like the models' color textures
-        glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, GL_SRGB8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
-        stbi_image_free(data);
-    }
-    // mipmaps: the fog reads a blurred level of the sky
-    glGenerateMipmap(GL_TEXTURE_CUBE_MAP);
-    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
-    glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
-    return texture;
+std::vector<std::string> skyFaces(const std::string& folder) {
+    std::vector<std::string> faces;
+    for (const char* face : { "right", "left", "top", "bottom", "back", "front" })
+        faces.push_back(folder + "/" + face + ".jpg");
+    return faces;
 }
 
 void initSkybox() {
     skyboxShader.loadShader("shaders/skybox.vert", "shaders/skybox.frag");
     // filter across the edges of the faces too (no visible seams, especially in the blurred mipmaps)
     glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
-    daySkyTexture = loadCubemap("models/skybox/day");
-    nightSkyTexture = loadCubemap("models/skybox/night");
+    daySky.Load(skyFaces("models/skybox/day"));
+    nightSky.Load(skyFaces("models/skybox/night"));
 
-    // unit cube around the camera; seen from the inside
-    const float v[] = {
-        -1, 1,-1,  -1,-1,-1,   1,-1,-1,   1,-1,-1,   1, 1,-1,  -1, 1,-1,
-        -1,-1, 1,  -1,-1,-1,  -1, 1,-1,  -1, 1,-1,  -1, 1, 1,  -1,-1, 1,
-         1,-1,-1,   1,-1, 1,   1, 1, 1,   1, 1, 1,   1, 1,-1,   1,-1,-1,
-        -1,-1, 1,  -1, 1, 1,   1, 1, 1,   1, 1, 1,   1,-1, 1,  -1,-1, 1,
-        -1, 1,-1,   1, 1,-1,   1, 1, 1,   1, 1, 1,  -1, 1, 1,  -1, 1,-1,
-        -1,-1,-1,  -1,-1, 1,   1,-1,-1,   1,-1,-1,  -1,-1, 1,   1,-1, 1,
-    };
-    glGenVertexArrays(1, &skyboxVAO);
-    glGenBuffers(1, &skyboxVBO);
-    glBindVertexArray(skyboxVAO);
-    glBindBuffer(GL_ARRAY_BUFFER, skyboxVBO);
-    glBufferData(GL_ARRAY_BUFFER, sizeof(v), v, GL_STATIC_DRAW);
-    glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), (void*)0);
-    glBindVertexArray(0);
-
-    skyViewLoc = glGetUniformLocation(skyboxShader.shaderProgram, "view");
-    skyProjectionLoc = glGetUniformLocation(skyboxShader.shaderProgram, "projection");
-    skyFogDensityLoc = glGetUniformLocation(skyboxShader.shaderProgram, "fogDensity");
     // both shaders read the skies the same way: same texture units, same night brightness
     for (gps::Shader* shader : { &skyboxShader, &myBasicShader }) {
         shader->useShaderProgram();
-        glUniform1i(glGetUniformLocation(shader->shaderProgram, "daySky"), DAY_SKY_TEXTURE_UNIT);
-        glUniform1i(glGetUniformLocation(shader->shaderProgram, "nightSky"), NIGHT_SKY_TEXTURE_UNIT);
-        glUniform1f(glGetUniformLocation(shader->shaderProgram, "nightSkyBrightness"), NIGHT_SKY_BRIGHTNESS);
+        shader->setInt("daySky", DAY_SKY_TEXTURE_UNIT);
+        shader->setInt("nightSky", NIGHT_SKY_TEXTURE_UNIT);
+        shader->setFloat("nightSkyBrightness", NIGHT_SKY_BRIGHTNESS);
     }
 }
 
 // how much of each sky (dayFactor), how they are turned, and their textures; the shader must be in use
 void setSkyUniforms(gps::Shader& shader) {
-    glUniform1f(glGetUniformLocation(shader.shaderProgram, "daylight"), dayFactor);
-    glUniform1f(glGetUniformLocation(shader.shaderProgram, "daySkyAngle"), daySkyAngle);
-    glUniform1f(glGetUniformLocation(shader.shaderProgram, "nightSkyAngle"), nightSkyAngle);
-    glUniform3fv(glGetUniformLocation(shader.shaderProgram, "sunDirection"), 1, glm::value_ptr(sunDirection(timeOfDay)));
-    glUniform3fv(glGetUniformLocation(shader.shaderProgram, "flashDirection"), 1, glm::value_ptr(flashDirection));
-    glUniform3fv(glGetUniformLocation(shader.shaderProgram, "flashColor"), 1, glm::value_ptr(flashColor));
+    shader.setFloat("daylight", dayFactor);
+    shader.setFloat("daySkyAngle", daySkyAngle);
+    shader.setFloat("nightSkyAngle", nightSkyAngle);
+    shader.setVec3("sunDirection", sunDirection(timeOfDay));
+    shader.setVec3("flashDirection", flashDirection);
+    shader.setVec3("flashColor", flashColor);
     glActiveTexture(GL_TEXTURE0 + DAY_SKY_TEXTURE_UNIT);
-    glBindTexture(GL_TEXTURE_CUBE_MAP, daySkyTexture);
+    glBindTexture(GL_TEXTURE_CUBE_MAP, daySky.GetTextureId());
     glActiveTexture(GL_TEXTURE0 + NIGHT_SKY_TEXTURE_UNIT);
-    glBindTexture(GL_TEXTURE_CUBE_MAP, nightSkyTexture);
+    glBindTexture(GL_TEXTURE_CUBE_MAP, nightSky.GetTextureId());
     glActiveTexture(GL_TEXTURE0);
 }
 
@@ -271,24 +204,9 @@ void bindSkyTexture() {
 
 void renderSkybox() {
     skyboxShader.useShaderProgram();
-    // only the camera's rotation: the sky is infinitely far, it never gets closer
-    glm::mat4 skyView = glm::mat4(glm::mat3(view));
-    glUniformMatrix4fv(skyViewLoc, 1, GL_FALSE, glm::value_ptr(skyView));
-    glUniformMatrix4fv(skyProjectionLoc, 1, GL_FALSE, glm::value_ptr(projection));
-    glUniform1f(skyFogDensityLoc, fogEnabled ? fogDensity : 0.0f);
-    setSkyUniforms(skyboxShader);
-
-    // the sky is written at depth 1 (the far plane): it passes only where the depth buffer is still clear
-    glDepthFunc(GL_LEQUAL);
-    glDepthMask(GL_FALSE);
-    glDisable(GL_CULL_FACE);                     // seen from the inside
-    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);   // the wireframe/points view modes apply to the objects
-    glBindVertexArray(skyboxVAO);
-    glDrawArrays(GL_TRIANGLES, 0, 36);
-    glBindVertexArray(0);
-    glEnable(GL_CULL_FACE);
-    glDepthMask(GL_TRUE);
-    glDepthFunc(GL_LESS);
+    skyboxShader.setFloat("fogDensity", fogEnabled ? fogDensity : 0.0f);
+    setSkyUniforms(skyboxShader);   // both skies are bound: the shader blends them by the time of day
+    daySky.Draw(skyboxShader, view, projection);
     applyViewMode();
 }
 
@@ -300,11 +218,9 @@ bool shadowsEnabled = true;
 bool showShadowMap = false;
 GLuint depthMapFBO = 0, depthMapTexture = 0;
 gps::Shader depthMapShader;
-GLint depthModelLoc, depthLightSpaceLoc;           // in depthMapShader
 glm::mat4 lightSpaceMatrices[SHADOW_CASCADES];
 float cascadeTexel[SHADOW_CASCADES];               // meters covered by one texel of each cascade
 float cascadeDepthRange[SHADOW_CASCADES];          // meters between the near and far planes of each cascade
-GLint cascadeSplitsLoc, cascadeTexelLoc, cascadeDepthRangeLoc;   // in myBasicShader
 gps::Shader shadowPreviewShader;
 GLuint shadowPreviewFBO[SHADOW_CASCADES] = { 0 }, shadowPreviewTexture[SHADOW_CASCADES] = { 0 };
 const int SHADOW_PREVIEW_SIZE = 256;
@@ -313,7 +229,6 @@ glm::mat4 depthPassMatrix;
 bool spotShadowPass = false;
 GLuint spotShadowFBO = 0, spotShadowTexture = 0;
 glm::mat4 spotLightSpaceMatrices[4];
-GLint spotLightSpaceLoc, spotShadowMapsLoc, spotShadowNearFarLoc, numSpotShadowsLoc;   // in myBasicShader
 
 void initShadowMap() {
     // depth textures: what the light "sees" (distance to the closest surface for each texel), one layer per cascade
@@ -361,34 +276,12 @@ void initShadowMap() {
         std::cerr << "The floodlight shadow framebuffer is incomplete" << std::endl;
     }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    spotLightSpaceLoc = glGetUniformLocation(myBasicShader.shaderProgram, "spotLightSpace");
-    spotShadowMapsLoc = glGetUniformLocation(myBasicShader.shaderProgram, "spotShadowMaps");
-    spotShadowNearFarLoc = glGetUniformLocation(myBasicShader.shaderProgram, "spotShadowNearFar");
-    numSpotShadowsLoc = glGetUniformLocation(myBasicShader.shaderProgram, "numSpotShadows");
 
     // preview of the cascades for the UI: small grayscale images
     shadowPreviewShader.loadShader("shaders/screen.vert", "shaders/shadow_preview.frag");
     for (int i = 0; i < SHADOW_CASCADES; i++) {
-        glGenTextures(1, &shadowPreviewTexture[i]);
-        glBindTexture(GL_TEXTURE_2D, shadowPreviewTexture[i]);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, SHADOW_PREVIEW_SIZE, SHADOW_PREVIEW_SIZE, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glGenFramebuffers(1, &shadowPreviewFBO[i]);
-        glBindFramebuffer(GL_FRAMEBUFFER, shadowPreviewFBO[i]);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, shadowPreviewTexture[i], 0);
+        createTarget(shadowPreviewFBO[i], shadowPreviewTexture[i], SHADOW_PREVIEW_SIZE, SHADOW_PREVIEW_SIZE, GL_RGBA8);
     }
-    glBindTexture(GL_TEXTURE_2D, 0);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-
-    depthModelLoc = glGetUniformLocation(depthMapShader.shaderProgram, "model");
-    depthLightSpaceLoc = glGetUniformLocation(depthMapShader.shaderProgram, "lightSpaceTrMatrix");
-    lightSpaceTrMatrixLoc = glGetUniformLocation(myBasicShader.shaderProgram, "lightSpaceMatrices");
-    shadowMapLoc = glGetUniformLocation(myBasicShader.shaderProgram, "shadowMap");
-    shadowsEnabledLoc = glGetUniformLocation(myBasicShader.shaderProgram, "shadowsEnabled");
-    cascadeSplitsLoc = glGetUniformLocation(myBasicShader.shaderProgram, "cascadeSplits");
-    cascadeTexelLoc = glGetUniformLocation(myBasicShader.shaderProgram, "cascadeTexel");
-    cascadeDepthRangeLoc = glGetUniformLocation(myBasicShader.shaderProgram, "cascadeDepthRange");
 }
 
 // each cascade: the slice of the camera's view between two split distances is wrapped in a sphere, and the light's
@@ -447,7 +340,7 @@ void renderShadowMap() {
         if (i == SHADOW_CASCADES - 1 && !farToo) continue;
         glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, depthMapTexture, 0, i);
         glClear(GL_DEPTH_BUFFER_BIT);
-        glUniformMatrix4fv(depthLightSpaceLoc, 1, GL_FALSE, glm::value_ptr(lightSpaceMatrices[i]));
+        depthMapShader.setMat4("lightSpaceTrMatrix", lightSpaceMatrices[i]);
         depthPassMatrix = lightSpaceMatrices[i];   // culling: only what is in this cascade
         renderSceneObjects();
     }
@@ -477,7 +370,7 @@ void renderSpotShadowMaps() {
 
         glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, spotShadowTexture, 0, (GLint)i);
         glClear(GL_DEPTH_BUFFER_BIT);
-        glUniformMatrix4fv(depthLightSpaceLoc, 1, GL_FALSE, glm::value_ptr(spotLightSpaceMatrices[i]));
+        depthMapShader.setMat4("lightSpaceTrMatrix", spotLightSpaceMatrices[i]);
         depthPassMatrix = spotLightSpaceMatrices[i];
         renderSceneObjects();
     }
@@ -491,22 +384,22 @@ void renderSpotShadowMaps() {
 // the shadow maps (sun / moon cascades and floodlights) for the main shader
 void bindShadowMaps() {
     myBasicShader.useShaderProgram();
-    glUniformMatrix4fv(lightSpaceTrMatrixLoc, SHADOW_CASCADES, GL_FALSE, glm::value_ptr(lightSpaceMatrices[0]));
-    glUniform1fv(cascadeSplitsLoc, SHADOW_CASCADES + 1, CASCADE_SPLITS);
-    glUniform1fv(cascadeTexelLoc, SHADOW_CASCADES, cascadeTexel);
-    glUniform1fv(cascadeDepthRangeLoc, SHADOW_CASCADES, cascadeDepthRange);
-    glUniform1i(shadowsEnabledLoc, shadowsEnabled);
+    myBasicShader.setMat4s("lightSpaceMatrices", SHADOW_CASCADES, &lightSpaceMatrices[0]);
+    myBasicShader.setFloats("cascadeSplits", SHADOW_CASCADES + 1, CASCADE_SPLITS);
+    myBasicShader.setFloats("cascadeTexel", SHADOW_CASCADES, cascadeTexel);
+    myBasicShader.setFloats("cascadeDepthRange", SHADOW_CASCADES, cascadeDepthRange);
+    myBasicShader.setInt("shadowsEnabled", shadowsEnabled);
     glActiveTexture(GL_TEXTURE0 + SHADOW_MAP_TEXTURE_UNIT);
     glBindTexture(GL_TEXTURE_2D_ARRAY, depthMapTexture);
-    glUniform1i(shadowMapLoc, SHADOW_MAP_TEXTURE_UNIT);
+    myBasicShader.setInt("shadowMap", SHADOW_MAP_TEXTURE_UNIT);
 
     int spotShadows = (shadowsEnabled && floodlightsOn) ? (int)glm::min(SPOT_LIGHTS.size(), (size_t)4) : 0;
-    glUniform1i(numSpotShadowsLoc, spotShadows);
-    glUniformMatrix4fv(spotLightSpaceLoc, 4, GL_FALSE, glm::value_ptr(spotLightSpaceMatrices[0]));
-    glUniform2f(spotShadowNearFarLoc, SPOT_SHADOW_NEAR, SPOT_SHADOW_FAR);
+    myBasicShader.setInt("numSpotShadows", spotShadows);
+    myBasicShader.setMat4s("spotLightSpace", 4, &spotLightSpaceMatrices[0]);
+    myBasicShader.setVec2("spotShadowNearFar", glm::vec2(SPOT_SHADOW_NEAR, SPOT_SHADOW_FAR));
     glActiveTexture(GL_TEXTURE0 + SPOT_SHADOW_TEXTURE_UNIT);
     glBindTexture(GL_TEXTURE_2D_ARRAY, spotShadowTexture);
-    glUniform1i(spotShadowMapsLoc, SPOT_SHADOW_TEXTURE_UNIT);
+    myBasicShader.setInt("spotShadowMaps", SPOT_SHADOW_TEXTURE_UNIT);
     glActiveTexture(GL_TEXTURE0);
 }
 
@@ -516,14 +409,14 @@ void renderShadowPreview() {
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
     glDisable(GL_DEPTH_TEST);
     shadowPreviewShader.useShaderProgram();
-    glUniform1i(glGetUniformLocation(shadowPreviewShader.shaderProgram, "shadowMaps"), 0);
+    shadowPreviewShader.setInt("shadowMaps", 0);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D_ARRAY, depthMapTexture);
     glViewport(0, 0, SHADOW_PREVIEW_SIZE, SHADOW_PREVIEW_SIZE);
     glBindVertexArray(screenVAO);
     for (int i = 0; i < SHADOW_CASCADES; i++) {
         glBindFramebuffer(GL_FRAMEBUFFER, shadowPreviewFBO[i]);
-        glUniform1i(glGetUniformLocation(shadowPreviewShader.shaderProgram, "layer"), i);
+        shadowPreviewShader.setInt("layer", i);
         glDrawArrays(GL_TRIANGLES, 0, 3);
     }
     glBindVertexArray(0);

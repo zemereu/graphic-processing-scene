@@ -11,8 +11,8 @@
 #include "App.hpp"
 
 extern bool bloomEnabled, godRaysEnabled, ssaoEnabled, lightBeamsEnabled, autoExposureEnabled;
-extern bool exposureSnap;
-extern float gloomFilter;   // the "Russian winter" filter (screen.frag): 0 = off, 1 = full   // true: the auto exposure jumps to this frame's light (a cut) instead of adapting slowly
+extern bool exposureSnap;   // true: the auto exposure jumps to this frame's light (a cut) instead of adapting slowly
+extern float gloomFilter;   // the "Russian winter" filter (screen.frag): 0 = off, 1 = full
 extern gps::Shader bloomShader, godRaysShader, ssaoShader, volumetricShader, exposureShader;
 
 const float BLOOM_THRESHOLD = 1.0f;
@@ -35,4 +35,3 @@ void createPostProcessBuffers(int width, int height); // with the scene framebuf
 void deletePostProcessBuffers();
 void renderPostProcess();   // after the resolve: SSAO, god rays, light beams, bloom, exposure (into their own textures)
 void renderScreenQuad();    // the scene * SSAO + light beams + bloom + god rays, tone mapped, over the whole window
-void resetExposure();       // the next frame takes its exposure at once (no adaptation)

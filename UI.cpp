@@ -1,0 +1,284 @@
+#include "UI.hpp"
+#include "Collision.hpp"
+#include "Tour.hpp"
+#include "Scene.hpp"
+#include "Lighting.hpp"
+#include "Renderer.hpp"
+#include "Environment.hpp"
+#include "PostProcess.hpp"
+#include "imgui/imgui.h"
+#include "imgui/imgui_impl_glfw.h"
+#include "imgui/imgui_impl_opengl3.h"
+
+bool showUI = true;
+
+void initUI() {
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGui::GetIO().IniFilename = nullptr; // don't write imgui.ini next to the exe
+    ImGui::StyleColorsDark();
+    // must run after setWindowCallbacks(): ImGui chains to our callbacks instead of replacing them
+    ImGui_ImplGlfw_InitForOpenGL(myWindow.getWindow(), true);
+    ImGui_ImplOpenGL3_Init("#version 410");
+}
+
+static void keyRow(const char* keys, const char* action) {
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn(); ImGui::TextUnformatted(keys);
+    ImGui::TableNextColumn(); ImGui::TextUnformatted(action);
+}
+
+// the sections of the control panel, top to bottom
+
+static void uiGraphics() {
+    ImGui::SeparatorText("Graphics");
+    bool quality = false;
+    quality |= ImGui::RadioButton("Low", &graphicsQuality, QUALITY_LOW);
+    ImGui::SameLine();
+    quality |= ImGui::RadioButton("Medium", &graphicsQuality, QUALITY_MEDIUM);
+    ImGui::SameLine();
+    quality |= ImGui::RadioButton("High", &graphicsQuality, QUALITY_HIGH);
+    if (quality) applyGraphicsQuality();
+
+    ImGui::SeparatorText("View mode");
+    bool changed = false;
+    changed |= ImGui::RadioButton("Solid", &viewMode, VIEW_SOLID);
+    ImGui::SameLine();
+    changed |= ImGui::RadioButton("Wireframe", &viewMode, VIEW_WIREFRAME);
+    ImGui::SameLine();
+    changed |= ImGui::RadioButton("Points", &viewMode, VIEW_POINTS);
+    if (changed) applyViewMode();
+    if (ImGui::Checkbox("Flat shading", &flatShading)) applyShadingMode();
+}
+
+static void uiTimeOfDay() {
+    ImGui::SeparatorText("Time of day");
+    int hours = (int)timeOfDay, minutes = (int)((timeOfDay - hours) * 60.0f);
+    char clock[8];
+    snprintf(clock, sizeof(clock), "%02d:%02d", hours, minutes);   // shown on the slider instead of the number
+    ImGui::SliderFloat("Time", &timeOfDay, 0.0f, 23.99f, clock);
+    ImGui::Checkbox("Day cycle", &dayCycleRunning);
+}
+
+static void uiWeather() {
+    ImGui::SeparatorText("Weather");
+    if (ImGui::Checkbox("Fog", &fogEnabled)) applyFog();
+    ImGui::SameLine();
+    bool rain = rainEnabled, snow = snowEnabled;
+    if (ImGui::Checkbox("Rain", &rain)) setRain(rain);
+    ImGui::SameLine();
+    if (ImGui::Checkbox("Snow", &snow)) setSnow(snow);
+    ImGui::SameLine();
+    ImGui::Checkbox("Lightning", &lightningEnabled);
+    // the fog's density (exponential squared: at 1 / density meters it hides 63%): from a light haze to a fog
+    // that swallows the next street
+    if (ImGui::SliderFloat("Fog density", &fogDensity, 0.0003f, 0.008f, "%.4f", ImGuiSliderFlags_Logarithmic)) {
+        fogEnabled = true;
+        applyFog();
+    }
+    // Lab 12: the three fog formulas (the same density for all three)
+    bool fogModeChanged = ImGui::RadioButton("Linear", &fogMode, FOG_LINEAR);
+    ImGui::SameLine();
+    fogModeChanged |= ImGui::RadioButton("Exp", &fogMode, FOG_EXP);
+    ImGui::SameLine();
+    fogModeChanged |= ImGui::RadioButton("Exp2", &fogMode, FOG_EXP2);
+    if (fogModeChanged) applyFog();
+    // the grim winter look (screen.frag): the colors drained, cold, flat, dark corners, grain; "Russian winter"
+    // also brings the snow and a thick fog (off: the fog as it was)
+    ImGui::SliderFloat("Winter filter", &gloomFilter, 0.0f, 1.0f, "%.2f");
+    static bool winter = false;
+    static float fogBefore = fogDensity;
+    if (ImGui::Checkbox("Russian winter", &winter)) {
+        if (winter) {
+            fogBefore = fogDensity;
+            fogDensity = 0.005f;
+            fogEnabled = true;
+            gloomFilter = 1.0f;
+        }
+        else {
+            fogDensity = fogBefore;
+            gloomFilter = 0.0f;
+        }
+        setSnow(winter);
+        applyFog();
+    }
+    ImGui::SliderFloat("Wind", &windSpeed, 0.0f, 20.0f, "%.0f m/s");
+}
+
+static void uiScene() {
+    ImGui::SeparatorText("Scene");
+    ImGui::Checkbox("Traffic", &trafficEnabled);
+    ImGui::SameLine();
+    ImGui::Checkbox("People", &pedestriansEnabled);
+    ImGui::SameLine();
+    ImGui::Checkbox("Birds", &birdsEnabled);
+    ImGui::SameLine();
+    ImGui::Checkbox("Smoke", &smokeEnabled);
+    ImGui::Checkbox("Grass", &grassEnabled);
+    ImGui::SameLine();
+    ImGui::Checkbox("Flowers", &flowersEnabled);
+    ImGui::SameLine();
+    ImGui::Checkbox("Collisions", &collisionsEnabled);
+    ImGui::SameLine();
+    ImGui::Checkbox("Sound", &soundEnabled);
+}
+
+static void uiEffects() {
+    ImGui::SeparatorText("Effects");
+    ImGui::Checkbox("Shadows", &shadowsEnabled);
+    ImGui::SameLine();
+    ImGui::Checkbox("Shadow cascades", &showShadowMap);
+    ImGui::SameLine();
+    ImGui::Checkbox("SSAO", &ssaoEnabled);
+    ImGui::Checkbox("Bloom", &bloomEnabled);
+    ImGui::SameLine();
+    ImGui::Checkbox("God rays", &godRaysEnabled);
+    ImGui::SameLine();
+    ImGui::Checkbox("Light beams", &lightBeamsEnabled);
+    ImGui::Checkbox("Water reflections", &reflectionsEnabled);
+    ImGui::SameLine();
+    ImGui::Checkbox("Auto exposure", &autoExposureEnabled);
+    if (ImGui::Checkbox("Antialiasing (MSAA 4x)", &antialiasingEnabled)) {
+        createSceneFramebuffers(sceneWidth, sceneHeight);
+    }
+}
+
+static void uiTours() {
+    ImGui::Separator();
+    if (tourActive) {
+        ImGui::ProgressBar(tourTime / tourLength(), ImVec2(200.0f, 0.0f));
+        ImGui::SameLine();
+        if (ImGui::Button("Stop tour")) stopTour();
+    }
+    else {
+        if (ImGui::Button("Start tour")) startTour(false);
+        ImGui::SameLine();
+        if (ImGui::Button("Landmarks")) startTour(true);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Reset building")) resetTelefoane();
+}
+
+static void uiKeyMap() {
+    if (ImGui::CollapsingHeader("Key map")) {
+        if (ImGui::BeginTable("keymap", 2, ImGuiTableFlags_SizingFixedFit)) {
+            keyRow("W A S D", "Move camera");
+            keyRow("Shift", "Move faster");
+            keyRow("Mouse", "Look around");
+            keyRow("M", "Free / capture cursor");
+            keyRow("1 / 2 / 3", "Solid / wireframe / points");
+            keyRow("4", "Smooth / flat shading");
+            keyRow("Arrows", "Move building");
+            keyRow("Q / E", "Rotate building");
+            keyRow("Z / X", "Scale building down / up");
+            keyRow("R", "Reset building");
+            keyRow("N", "Jump to day / night");
+            keyRow("L", "Day cycle on / off");
+            keyRow("F", "Fog on / off");
+            keyRow("P", "Rain on / off");
+            keyRow("K", "Snow on / off");
+            keyRow("C", "Collisions on / off");
+            keyRow("O", "Shadows on / off");
+            keyRow("G", "Graphics: high / medium / low");
+            keyRow("F11", "Full screen / window");
+            keyRow("B", "Antialiasing on / off");
+            keyRow("V", "Traffic on / off");
+            keyRow("T", "Start / stop camera tour");
+            keyRow("Y", "Start / stop landmarks tour");
+            keyRow("H", "Hide / show this panel");
+            keyRow("Esc", "Exit");
+            ImGui::EndTable();
+        }
+    }
+}
+
+// the shadow cascades: the scene seen from the sun / moon (dark = close to the light), near to far
+static void uiShadowCascades() {
+    ImGuiIO& io = ImGui::GetIO();
+    const float size = 180.0f;
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 10.0f, io.DisplaySize.y - 10.0f), ImGuiCond_Always,
+        ImVec2(1.0f, 1.0f));
+    ImGui::Begin("Shadow cascades (view from the light)", &showShadowMap,
+        ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+    for (int i = 0; i < SHADOW_CASCADES; i++) {
+        if (i > 0) ImGui::SameLine();
+        ImGui::BeginGroup();
+        ImGui::Text("%.0f - %.0f m", CASCADE_SPLITS[i], CASCADE_SPLITS[i + 1]);
+        // flipped vertically: OpenGL textures start at the bottom, ImGui at the top
+        ImGui::Image((ImTextureID)shadowPreviewTexture[i], ImVec2(size, size), ImVec2(0.0f, 1.0f), ImVec2(1.0f, 0.0f));
+        ImGui::EndGroup();
+    }
+    ImGui::End();
+}
+
+void renderUI() {
+    // with the cursor captured the (invisible) mouse must not click the UI
+    ImGuiIO& io = ImGui::GetIO();
+    bool cursorFree = glfwGetInputMode(myWindow.getWindow(), GLFW_CURSOR) == GLFW_CURSOR_NORMAL;
+    if (cursorFree) io.ConfigFlags &= ~ImGuiConfigFlags_NoMouse;
+    else io.ConfigFlags |= ImGuiConfigFlags_NoMouse;
+
+    ImGui_ImplOpenGL3_NewFrame();
+    ImGui_ImplGlfw_NewFrame();
+    ImGui::NewFrame();
+
+    if (showUI) {
+        ImGui::SetNextWindowPos(ImVec2(10.0f, 10.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowBgAlpha(0.7f);
+        ImGui::Begin("Controls", nullptr,
+            ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+        ImGui::Text("FPS: %.0f", ImGui::GetIO().Framerate);
+        uiGraphics();
+        uiTimeOfDay();
+        uiWeather();
+        uiScene();
+        uiEffects();
+        uiTours();
+        uiKeyMap();
+        ImGui::TextDisabled(cursorFree ? "Press M to control the camera" : "Press M to use the buttons");
+        ImGui::End();
+        if (showShadowMap && shadowsEnabled) uiShadowCascades();
+    }
+
+    ImGui::Render();
+    // ImGui colors are already sRGB: drawing them through the sRGB framebuffer would wash them out
+    glDisable(GL_FRAMEBUFFER_SRGB);
+    ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+    glEnable(GL_FRAMEBUFFER_SRGB);
+}
+
+void showLoading(float progress, const char* what) {
+    int width, height;
+    glfwGetFramebufferSize(myWindow.getWindow(), &width, &height);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, width, height);
+    glClearColor(0.008f, 0.008f, 0.01f, 1.0f);   // (the window is sRGB: this is a dark grey)
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+    ImGui_ImplOpenGL3_NewFrame();
+    ImGui_ImplGlfw_NewFrame();
+    ImGui::NewFrame();
+    ImGuiIO& io = ImGui::GetIO();
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always,
+        ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(460.0f, 0.0f));
+    ImGui::Begin("Loading", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoInputs);
+    ImGui::SetWindowFontScale(1.4f);
+    ImGui::Text("Loading the scene...");
+    ImGui::SetWindowFontScale(1.0f);
+    ImGui::ProgressBar(progress, ImVec2(-1.0f, 0.0f));
+    ImGui::TextDisabled("%s", what);
+    ImGui::End();
+    ImGui::Render();
+    ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+
+    glfwSwapBuffers(myWindow.getWindow());
+    glfwPollEvents();   // the window stays responsive (it can be moved, closed)
+}
+
+void shutdownUI() {
+    ImGui_ImplOpenGL3_Shutdown();
+    ImGui_ImplGlfw_Shutdown();
+    ImGui::DestroyContext();
+}

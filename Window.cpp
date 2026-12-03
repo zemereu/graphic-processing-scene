@@ -1,4 +1,4 @@
-#include "Window.h"
+#include "Window.hpp"
 
 namespace gps {
 	void Window::Create(int width, int height, const char* title) {

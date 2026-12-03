@@ -15,6 +15,8 @@ extern bool rainEnabled;
 extern bool snowEnabled;      // snow instead of rain (one or the other)
 extern float windSpeed;       // meters per second
 extern float windDirection;   // degrees, 0 = blowing towards +X
+glm::vec2 windDirectionVector();   // where the wind blows, on the ground (x, z): unit length
+glm::vec2 windVelocity();          // the same times windSpeed (meters per second)
 extern gps::Shader rainShader;
 
 // wet ground: grows while it rains (fully wet after WETTING_TIME), dries after it stops (DRYING_TIME)

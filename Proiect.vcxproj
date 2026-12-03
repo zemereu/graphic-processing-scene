@@ -139,7 +139,10 @@
     <ClCompile Include="main.cpp" />
     <ClCompile Include="App.cpp" />
     <ClCompile Include="Environment.cpp" />
+    <ClCompile Include="Collision.cpp" />
     <ClCompile Include="Controls.cpp" />
+    <ClCompile Include="Tour.cpp" />
+    <ClCompile Include="UI.cpp" />
     <ClCompile Include="Scene.cpp" />
     <ClCompile Include="Lighting.cpp" />
     <ClCompile Include="PostProcess.cpp" />
@@ -147,6 +150,7 @@
     <ClCompile Include="Mesh.cpp" />
     <ClCompile Include="Model3D.cpp" />
     <ClCompile Include="Shader.cpp" />
+    <ClCompile Include="SkyBox.cpp" />
     <ClCompile Include="stb_image.cpp" />
     <ClCompile Include="tiny_obj_loader.cpp" />
     <ClCompile Include="Window.cpp" />
@@ -162,7 +166,10 @@
     <ClInclude Include="Camera.hpp" />
     <ClInclude Include="App.hpp" />
     <ClInclude Include="Environment.hpp" />
+    <ClInclude Include="Collision.hpp" />
     <ClInclude Include="Controls.hpp" />
+    <ClInclude Include="Tour.hpp" />
+    <ClInclude Include="UI.hpp" />
     <ClInclude Include="Scene.hpp" />
     <ClInclude Include="Lighting.hpp" />
     <ClInclude Include="PostProcess.hpp" />
@@ -170,9 +177,10 @@
     <ClInclude Include="Mesh.hpp" />
     <ClInclude Include="Model3D.hpp" />
     <ClInclude Include="Shader.hpp" />
+    <ClInclude Include="SkyBox.hpp" />
     <ClInclude Include="stb_image.h" />
     <ClInclude Include="tiny_obj_loader.h" />
-    <ClInclude Include="Window.h" />
+    <ClInclude Include="Window.hpp" />
     <ClInclude Include="miniaudio.h" />
     <ClInclude Include="imgui\imconfig.h" />
     <ClInclude Include="imgui\imgui.h" />

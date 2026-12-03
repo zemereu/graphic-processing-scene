@@ -21,18 +21,9 @@ uniform float worldHalfSize;
 uniform float snowCover;
 uniform sampler2D grassMap;
 
-float hash(vec2 p)
-{
-    return fract(sin(dot(p, vec2(127.1f, 311.7f))) * 43758.5453f);
-}
+// value noise: patches of taller and shorter grass, a few tens of meters wide (the same in grass_tuft.vert)
+#include "common/noise.glsl"
 
-// smooth value noise: patches of taller and shorter grass, a few tens of meters wide (the same in grass_tuft.vert)
-float patchNoise(vec2 p)
-{
-    vec2 c = floor(p), f = fract(p);
-    f = f * f * (3.0f - 2.0f * f);
-    return mix(mix(hash(c), hash(c + vec2(1.0f, 0.0f)), f.x), mix(hash(c + vec2(0.0f, 1.0f)), hash(c + 1.0f), f.x), f.y);
-}
 
 void main()
 {
@@ -47,7 +38,7 @@ void main()
     float radius = 0.5f * float(grid) * spacing;
     float dist = length(vec3(pos.x, map.g, pos.y) - cameraPos);   // 3D: seen from high up, the blades fade out
     // shorter towards the edge of the patch (no visible border), under the snow; none where it's not grass
-    float height = mix(0.25f, 0.6f, h3) * mix(0.4f, 1.0f, patchNoise(pos * 0.08f)) * (1.0f - smoothstep(0.45f * radius, radius, dist))
+    float height = mix(0.25f, 0.6f, h3) * mix(0.4f, 1.0f, valueNoise(pos * 0.08f)) * (1.0f - smoothstep(0.45f * radius, radius, dist))
                  * (1.0f - snowCover) * (1.0f - smoothstep(120.0f, 160.0f, map.g)) * step(0.5f, map.r)
                  * step(abs(pos.x), worldHalfSize) * step(abs(pos.y), worldHalfSize);   // not past the map's edge
     if (height < 0.005f) {

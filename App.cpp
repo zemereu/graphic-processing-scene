@@ -22,29 +22,6 @@ GLboolean pressedKeys[1024];
 // shaders
 gps::Shader myBasicShader;
 
-// shader uniform locations
-GLint modelLoc;
-GLint viewLoc;
-GLint projectionLoc;
-GLint normalMatrixLoc;
-GLint lightDirLoc;
-GLint lightColorLoc;
-GLint numPointLightsLoc;
-GLint pointLightPosLoc;
-GLint pointLightColorLoc;
-GLint emissiveColorLoc;
-GLint paintColorLoc;
-GLint surfaceModeLoc, timeLoc;  // terrain / water shading modes (basic.frag), time for the waves
-GLint numSpotLightsLoc;
-GLint spotLightPosLoc;
-GLint spotLightDirLoc;
-GLint spotLightColorLoc;
-GLint spotCutOffLoc;
-GLint spotOuterCutOffLoc;
-GLint flatShadingLoc;
-GLint fogDensityLoc;
-GLint lightSpaceTrMatrixLoc, shadowMapLoc, shadowsEnabledLoc; // in myBasicShader
-
 GLenum glCheckError_(const char* file, int line) {
     GLenum errorCode;
     while ((errorCode = glGetError()) != GL_NO_ERROR) {
@@ -71,8 +48,49 @@ GLenum glCheckError_(const char* file, int line) {
     return errorCode;
 }
 
+void createTarget(GLuint& fbo, GLuint& texture, int width, int height, GLenum format, GLenum filter) {
+    glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glTexImage2D(GL_TEXTURE_2D, 0, format, width, height, 0, GL_RGBA, GL_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        std::cerr << "A render target is incomplete" << std::endl;
+    }
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+void attachDepthBuffer(GLuint fbo, GLuint& renderbuffer, int width, int height) {
+    glGenRenderbuffers(1, &renderbuffer);
+    glBindRenderbuffer(GL_RENDERBUFFER, renderbuffer);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, width, height);
+    glBindRenderbuffer(GL_RENDERBUFFER, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, renderbuffer);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        std::cerr << "A render target with a depth buffer is incomplete" << std::endl;
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+void deleteTarget(GLuint& fbo, GLuint& texture) {
+    if (fbo) glDeleteFramebuffers(1, &fbo);
+    if (texture) glDeleteTextures(1, &texture);
+    fbo = texture = 0;
+}
+
 void uploadView() {
     view = myCamera.getViewMatrix();
     myBasicShader.useShaderProgram();
-    glUniformMatrix4fv(viewLoc, 1, GL_FALSE, glm::value_ptr(view));
+    myBasicShader.setMat4("view", view);
+}
+
+glm::vec3 cameraPosition() {
+    return glm::vec3(glm::inverse(view)[3]);
 }
