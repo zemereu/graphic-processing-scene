@@ -27,6 +27,12 @@ extern gps::Window myWindow;
 // matrices
 extern glm::mat4 view;
 extern glm::mat4 projection;
+// the perspective projection: vertical field of view, near and far planes
+const float FIELD_OF_VIEW = 45.0f;   // degrees
+const float NEAR_PLANE = 0.5f;       // meters
+const float FAR_PLANE = 3000.0f;
+// the projection for a window of this size, sent to the main shader
+void uploadProjection(int width, int height);
 
 // camera
 extern gps::Camera myCamera;

@@ -1,6 +1,6 @@
 #include "Tour.hpp"
 #include "Controls.hpp"
-#include "Environment.hpp"
+#include "Sound.hpp"
 #include "PostProcess.hpp"
 
 #include <cmath>

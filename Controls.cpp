@@ -3,9 +3,10 @@
 #include "Tour.hpp"
 #include "UI.hpp"
 #include "Scene.hpp"
+#include "Traffic.hpp"
 #include "Lighting.hpp"
 #include "Renderer.hpp"
-#include "Environment.hpp"
+#include "Weather.hpp"
 
 float cameraSpeed = 30.0f;
 float cameraSprintFactor = 4.0f;
@@ -34,9 +35,7 @@ void windowResizeCallback(GLFWwindow* window, int width, int height) {
     if (!sceneReady) return;   // still loading: the framebuffers are made at the end, at this size
     createSceneFramebuffers(fbWidth, fbHeight);
 
-    projection = glm::perspective(glm::radians(45.0f), (float)fbWidth / (float)fbHeight, 0.5f, 3000.0f);
-    myBasicShader.useShaderProgram();
-    myBasicShader.setMat4("projection", projection);
+    uploadProjection(fbWidth, fbHeight);
 }
 
 void keyboardCallback(GLFWwindow* window, int key, int scancode, int action, int mode) {

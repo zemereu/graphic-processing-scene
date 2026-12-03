@@ -27,6 +27,13 @@ extern gps::Shader screenShader;
 extern GLuint screenVAO;                             // empty: the fullscreen triangle comes from gl_VertexID
 
 const float LOD_DISTANCE = 250.0f;   // meters from the camera to the nearest point of the model
+// how far the trees are drawn (the 3D ones; the far forest is billboards) and cast shadows; what the water
+// reflects (small and wobbly: less is enough); how far the pedestrians cast shadows. Times drawDistanceScale.
+const float TREE_DISTANCE = 700.0f;
+const float TREE_SHADOW_DISTANCE = 350.0f;
+const float REFLECTION_TREE_DISTANCE = 300.0f;
+const float REFLECTION_DETAIL_DISTANCE = 150.0f;
+const float PEDESTRIAN_SHADOW_DISTANCE = 60.0f;
 
 // graphics quality: presets that turn off the expensive effects and draw less far away (UI / key G)
 enum GraphicsQuality { QUALITY_LOW = 0, QUALITY_MEDIUM = 1, QUALITY_HIGH = 2 };

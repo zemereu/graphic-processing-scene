@@ -1,8 +1,12 @@
 #include "Renderer.hpp"
 #include <unordered_map>
 #include "Scene.hpp"
+#include "Traffic.hpp"
 #include "Lighting.hpp"
-#include "Environment.hpp"
+#include "Weather.hpp"
+#include "Grass.hpp"
+#include "Smoke.hpp"
+#include "Birds.hpp"
 #include "PostProcess.hpp"
 
 #include <algorithm>
@@ -422,10 +426,10 @@ static void queueTerrainAndTrees() {
     }
     queue(trees, identity);   // no colliders: the camera can pass through the foliage
     // the 3D trees: dissolving far away (their shadows nearer); the far forest is the billboards of `trees`
-    float treeRange = (depthPass ? 350.0f : 700.0f) * drawDistanceScale;
+    float treeRange = (depthPass ? TREE_SHADOW_DISTANCE : TREE_DISTANCE) * drawDistanceScale;
     // the leafy trees of the town: one model, its tiles culled one by one, drawn right away
     // (not in the grass map: the grass grows under them)
-    if (!grassMaskPass) renderDetails(yardTrees, yardTreeBounds, reflectionPass ? 300.0f : treeRange, !reflectionPass);
+    if (!grassMaskPass) renderDetails(yardTrees, yardTreeBounds, reflectionPass ? REFLECTION_TREE_DISTANCE : treeRange, !reflectionPass);
     for (const NearTree& tree : nearTrees) {
         float distance = glm::distance(passCamera, glm::vec3(tree.model[3]));
         if (distance > treeRange) continue;
@@ -509,7 +513,7 @@ static void queueTraffic() {
 // the pedestrians: in parts, only near the camera (their shadows nearer still)
 static void queuePedestrians() {
     if (!pedestriansEnabled) return;
-    float range = (depthPass ? 60.0f : PEDESTRIAN_DISTANCE) * drawDistanceScale;
+    float range = (depthPass ? PEDESTRIAN_SHADOW_DISTANCE : PEDESTRIAN_DISTANCE) * drawDistanceScale;
     for (const Pedestrian& p : pedestrians) {
         const Walk& w = walks[p.walk];
         if (glm::distance(passCamera, w.points[0]) > range + w.length) continue;   // the whole way is far
@@ -550,7 +554,7 @@ void renderSceneObjects() {
     // the town's details (the grass map needs all of them: no grass under a hedge or a bench)
     float range = grassMaskPass ? FLT_MAX
                 : depthPass ? DETAIL_SHADOW_DISTANCE * drawDistanceScale
-                : reflectionPass ? 150.0f : DETAIL_DISTANCE * drawDistanceScale;
+                : reflectionPass ? REFLECTION_DETAIL_DISTANCE : DETAIL_DISTANCE * drawDistanceScale;
     renderDetails(detailObjects, detailObjectBounds, range, !grassMaskPass && !reflectionPass);
     if (!depthPass && !reflectionPass) {   // flat on the ground: no shadows, too small for the reflection
         renderDetails(detailDecals, detailDecalBounds, DECAL_DISTANCE * drawDistanceScale);

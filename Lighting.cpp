@@ -1,6 +1,6 @@
 #include "Lighting.hpp"
 #include "Renderer.hpp"
-#include "Environment.hpp"
+#include "Weather.hpp"
 #include "stb_image.h"
 
 #include <cfloat>
@@ -50,12 +50,7 @@ void initUniforms() {
     // send view matrix to shader
     myBasicShader.setMat4("view", view);
 
-    // create projection matrix
-    projection = glm::perspective(glm::radians(45.0f),
-        (float)myWindow.getWindowDimensions().width / (float)myWindow.getWindowDimensions().height,
-        0.5f, 3000.0f);
-    // send projection matrix to shader
-    myBasicShader.setMat4("projection", projection);
+    uploadProjection(myWindow.getWindowDimensions().width, myWindow.getWindowDimensions().height);
 
     // street lamps: positions are fixed, so they are sent once (world space)
     std::vector<glm::vec3> lightPositions;
@@ -297,7 +292,7 @@ void computeLightSpaceMatrices(bool farToo) {
     for (int i = 0; i < SHADOW_CASCADES; i++) {
         if (i == SHADOW_CASCADES - 1 && !farToo) continue;   // kept as it was: its shadow map wasn't drawn again
         // the 8 corners of the slice (world space): the camera's frustum between the two split distances
-        glm::mat4 slice = glm::perspective(glm::radians(45.0f), aspect, CASCADE_SPLITS[i], CASCADE_SPLITS[i + 1]);
+        glm::mat4 slice = glm::perspective(glm::radians(FIELD_OF_VIEW), aspect, CASCADE_SPLITS[i], CASCADE_SPLITS[i + 1]);
         glm::mat4 toWorld = glm::inverse(slice * view);
         glm::vec3 corners[8];
         glm::vec3 center(0.0f);

@@ -91,6 +91,12 @@ void uploadView() {
     myBasicShader.setMat4("view", view);
 }
 
+void uploadProjection(int width, int height) {
+    projection = glm::perspective(glm::radians(FIELD_OF_VIEW), (float)width / (float)height, NEAR_PLANE, FAR_PLANE);
+    myBasicShader.useShaderProgram();
+    myBasicShader.setMat4("projection", projection);
+}
+
 glm::vec3 cameraPosition() {
     return glm::vec3(glm::inverse(view)[3]);
 }

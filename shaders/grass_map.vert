@@ -1,6 +1,6 @@
 #version 410 core
 
-// the grass map: the scene from above (Environment.cpp), x / z -> image, height -> depth
+// the grass map: the scene from above (Grass.cpp), x / z -> image, height -> depth
 layout(location=0) in vec3 vPosition;
 layout(location=2) in vec2 vTexCoords;
 

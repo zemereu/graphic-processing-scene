@@ -1,20 +1,32 @@
 // Graphics processing project: a brutalist / Soviet-era city and landscape (OpenGL 4.1).
 // This file only creates the window, initializes the modules and runs the frame loop; the modules are:
-//   App          shared state: window, camera, matrices, frame time, keys, main shader and its uniforms
-//   Scene        the models, where they stand, the moving objects, the town's props, the trees, the traffic
+//   App          shared state: window, camera, matrices, frame time, keys, main shader; small helpers
+//   Scene        the models, where they stand, the moving landmarks, the town's props, the trees
+//   Traffic      the cars and trolleybuses on the roads, the pedestrians
 //   Lighting     time of day (sun / moon, street lamps, floodlights, fog), the skybox, the shadow maps
-//   Environment  rain / snow / wind / lightning, 3D grass and flowers, smoke from the power plant, birds (boids),
-//                the sounds
+//   Weather      rain / snow, wind, lightning
+//   Grass        the 3D grass, the flowers, the tufts
+//   Smoke        the smoke from the power plant
+//   Birds        the flocks (boids)
+//   Sound        the ambient sounds and the tour music
 //   Renderer     view modes, antialiasing framebuffer, culling, level of detail, the draw list, the passes,
 //                the water reflections
 //   PostProcess  SSAO, god rays, light beams, bloom, auto exposure, tone mapping
-//   Controls     keyboard and mouse, camera collisions, the camera tour, the control panel (ImGui)
+//   Controls     keyboard and mouse
+//   Collision    the camera's collisions with the buildings and the ground
+//   Tour         the two camera tours
+//   UI           the control panel (ImGui), the loading screen
 #include "App.hpp"
 #include "Scene.hpp"
+#include "Traffic.hpp"
 #include "Lighting.hpp"
 #include "Renderer.hpp"
 #include "PostProcess.hpp"
-#include "Environment.hpp"
+#include "Weather.hpp"
+#include "Grass.hpp"
+#include "Smoke.hpp"
+#include "Birds.hpp"
+#include "Sound.hpp"
 #include "Controls.hpp"
 #include "Collision.hpp"
 #include "Tour.hpp"

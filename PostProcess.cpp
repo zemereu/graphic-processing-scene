@@ -1,7 +1,7 @@
 #include "PostProcess.hpp"
 #include "Renderer.hpp"
 #include "Lighting.hpp"
-#include "Environment.hpp"
+#include "Weather.hpp"
 #include "Tour.hpp"
 
 #include <random>
