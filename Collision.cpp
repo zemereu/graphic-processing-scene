@@ -10,13 +10,13 @@ const float CAMERA_RADIUS = 1.5f;      // meters
 const float CAMERA_MIN_HEIGHT = 1.8f;  // eye height above the ground (terrain height map)
 bool collisionsEnabled = true;
 std::vector<gps::BoundingBox> satuMareBounds, genexBounds, restaurantBounds, panoramaBounds,
-                              telefoaneBounds, lampPostBounds, floodlightBounds; // model space, from the meshes
+telefoaneBounds, lampPostBounds, floodlightBounds; // model space, from the meshes
 std::vector<gps::BoundingBox> worldColliders; // world space, rebuilt every frame (some objects move)
 std::vector<gps::BoundingBox> motherlandBounds, romanitaBounds, powerPlantBounds, dugaBounds, pripyatBounds,
-                              ferrisSupportBounds, ferrisWheelBounds;
+ferrisSupportBounds, ferrisWheelBounds;
 std::vector<gps::BoundingBox> cityNorthBounds, citySouthBounds;
 
-// terrain height map (written by tools/gen_world.py together with the terrain),
+// terrain height map (generated offline together with the terrain),
 // used to keep the camera above the ground: heights on a regular grid, read once at startup
 struct HeightMap {
     float x0 = 0.0f, z0 = 0.0f, step = 1.0f;   // world position of the first sample, grid spacing
@@ -65,8 +65,8 @@ gps::BoundingBox transformBox(const gps::BoundingBox& box, const glm::mat4& m) {
     gps::BoundingBox result = { glm::vec3(FLT_MAX), glm::vec3(-FLT_MAX) };
     for (int i = 0; i < 8; i++) {
         glm::vec3 corner((i & 1) ? box.max.x : box.min.x,
-                         (i & 2) ? box.max.y : box.min.y,
-                         (i & 4) ? box.max.z : box.min.z);
+            (i & 2) ? box.max.y : box.min.y,
+            (i & 4) ? box.max.z : box.min.z);
         glm::vec3 p = glm::vec3(m * glm::vec4(corner, 1.0f));
         result.min = glm::min(result.min, p);
         result.max = glm::max(result.max, p);

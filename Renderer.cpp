@@ -251,7 +251,7 @@ void setWindSway(gps::Shader& shader, gps::Model3D& object, const glm::mat4& obj
     float height = tree ? modelBox(object).max.y : 0.0f;
     uniform1f(program, gps::Shader::location(program, "swayHeight"), height);
     if (!tree) return;
-    // the wind (world space, see Rain) taken into the tree's own space (its rotation and scale)
+    // the wind (world space, see Weather) taken into the tree's own space (its rotation and scale)
     glm::vec2 wind = windDirectionVector();
     glm::vec3 windWorld(wind.x, 0.0f, wind.y);
     glm::vec3 windModel = glm::normalize(glm::inverse(glm::mat3(objectModel)) * windWorld);

@@ -6,7 +6,7 @@
 // ==============================================================================================================
 // Traffic
 //
-// Traffic on all the roads (models/city/traffic.txt, written by tools/traffic_net.py): every road is split into
+// Traffic on all the roads (models/city/traffic.txt, generated offline): every road is split into
 // lanes (right-hand traffic) and the lanes are joined through the junctions, the roundabout, the bridge and the
 // turning places by short curves. A car follows its lane, keeps its distance to the car in front and at the end of
 // the lane goes on into one of the next lanes, chosen at random; it waits in front of a junction while another car

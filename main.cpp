@@ -41,7 +41,7 @@ extern "C" {
 #endif
 
 void initOpenGLWindow() {
-    myWindow.Create(1280, 720, "Proiect");
+    myWindow.Create(1280, 720, "Soviet Town");
 }
 
 void cleanup() {

@@ -19,7 +19,7 @@ extern gps::Model3D floodlight;
 extern gps::Model3D floodlightLens;   // only the lenses glow at night
 extern gps::Model3D lampPost;
 extern gps::Model3D lampBulb;
-// the town around the landmarks (tools/city_layout.py): ordinary buildings north / south of the highway, and the street
+// the town around the landmarks (generated offline): ordinary buildings north / south of the highway, and the street
 // furniture, bridges, fences (no colliders); street lamps that only glow and parked cars (models/city/props.txt)
 extern gps::Model3D cityNorth, citySouth, cityProps, cityLights;
 // the vehicles of the traffic and the parked ones: the Dacia 1300 (models/cars, 4 colors) and the downloaded ones
@@ -79,13 +79,13 @@ const float DECAL_DISTANCE = 140.0f;           // the flat ones on the ground
 // Hotel Panorama in the mountains, and the Chornobyl exclusion zone in the forest beyond the gate
 // Where they stand: models/layout.txt (read at start; tools/blender_import.py and blender_export.py edit it in
 // Blender), the values below if the file is missing. The ground is flattened under each building where it stood
-// first (tools/gen_world.py): a building moved far stands on the uneven ground.
+// first (when the terrain was generated): a building moved far stands on the uneven ground.
 struct Placement {
     glm::vec3 pos;
     float yaw;   // degrees, around the vertical axis
 };
 extern Placement satuMarePlace, genexPlace, panoramaPlace, motherlandPlace, romanitaPlace, powerPlantPlace,
-                 dugaPlace, pripyatPlace, ferrisPlace, telefoanePlace;
+dugaPlace, pripyatPlace, ferrisPlace, telefoanePlace;
 glm::mat4 placed(const Placement& p);   // T * R
 void loadLayout(const char* path);      // also the street lamps and the floodlights (Lighting)
 

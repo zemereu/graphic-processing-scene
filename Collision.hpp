@@ -1,5 +1,5 @@
 // Collision detection: the camera is a sphere that can't enter the buildings' boxes and stays above the ground
-// (terrain height map written by tools/gen_world.py).
+// (terrain height map generated offline together with the terrain).
 #pragma once
 
 #include "App.hpp"

@@ -26,7 +26,7 @@ bool sceneReady = false;
 void windowResizeCallback(GLFWwindow* window, int width, int height) {
     fprintf(stdout, "Window resized! New width: %d , and height: %d\n", width, height);
     if (width == 0 || height == 0) return; // window minimized
-    firstMouse = true; // the cursor is re-centered on resize; don't treat that as mouse movement
+    firstMouse = true; // the cursor is re-centered on resize
 
     int fbWidth, fbHeight;
     glfwGetFramebufferSize(window, &fbWidth, &fbHeight);
