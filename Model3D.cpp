@@ -4,8 +4,6 @@
 #include <glm/gtc/matrix_inverse.hpp>
 
 namespace gps {
-	// anisotropic filtering (EXT_texture_filter_anisotropic, core in OpenGL 4.6): keeps the ground textures sharp
-	// at grazing angles instead of blurring them with the smaller mipmaps
 	static const GLenum TEXTURE_MAX_ANISOTROPY = 0x84FE;
 	static const GLenum MAX_TEXTURE_MAX_ANISOTROPY = 0x84FF;
 
@@ -21,8 +19,6 @@ namespace gps {
 		}
 	}
 
-	// loads an image into the video memory; srgb = color texture (decoded to linear by the GPU),
-	// otherwise the values are used as they are (normal maps)
 	static GLuint loadTextureImage(const char* file_name, bool srgb) {
 		int x, y, n;
 		unsigned char* image_data = stbi_load(file_name, &x, &y, &n, 4);
@@ -30,7 +26,6 @@ namespace gps {
 			fprintf(stderr, "ERROR: could not load %s\n", file_name);
 			return 0;
 		}
-		// OpenGL expects the first row at the bottom: flip vertically
 		int width_in_bytes = x * 4;
 		for (int row = 0; row < y / 2; row++) {
 			unsigned char* top = image_data + row * width_in_bytes;
@@ -50,8 +45,7 @@ namespace gps {
 		return textureID;
 	}
 
-	// normal map for the meshes that don't have one: a single texel pointing straight out of the surface,
-	// so the shader can always apply normal mapping without changing anything
+	// normal map for the meshes that don't have one:
 	static Texture flatNormalTexture() {
 		static Texture flat = { 0, "normalTexture", "<flat normal>" };
 		if (flat.id == 0) {
@@ -73,13 +67,11 @@ namespace gps {
 
 	void Model3D::LoadModel(std::string fileName, std::string basePath) { ReadOBJ(fileName, basePath); }
 
-	// Draw each mesh from the model
 	void Model3D::Draw(const gps::Shader& shaderProgram) {
 		for (int i = 0; i < meshes.size(); i++)
 			meshes[i].Draw(shaderProgram);
 	}
 
-	// Does the parsing of the .obj file and fills in the data structure
 	void Model3D::ReadOBJ(std::string fileName, std::string basePath) {
 		std::cout << "Loading : " << fileName << std::endl;
 		tinyobj::attrib_t attrib;
@@ -91,7 +83,6 @@ namespace gps {
 		bool ret = tinyobj::LoadObj(&attrib, &shapes, &materials, &err, fileName.c_str(), basePath.c_str(), GL_TRUE);
 
 		if (!err.empty()) {
-			// `err` may contain warning message.
 			std::cerr << err << std::endl;
 		}
 
@@ -100,23 +91,16 @@ namespace gps {
 		std::cout << "# of shapes    : " << shapes.size() << std::endl;
 		std::cout << "# of materials : " << materials.size() << std::endl;
 
-		// Loop over shapes
 		for (size_t s = 0; s < shapes.size(); s++) {
 			std::vector<gps::Vertex> vertices;
 			std::vector<GLuint> indices;
 			std::vector<gps::Texture> textures;
 
-			// Loop over faces(polygon)
 			size_t index_offset = 0;
 			for (size_t f = 0; f < shapes[s].mesh.num_face_vertices.size(); f++) {
 				int fv = shapes[s].mesh.num_face_vertices[f];
 
-				//gps::Texture currentTexture = LoadTexture("index1.png", "ambientTexture");
-				//textures.push_back(currentTexture);
-
-				// Loop over vertices in the face.
 				for (size_t v = 0; v < fv; v++) {
-					// access to vertex
 					tinyobj::index_t idx = shapes[s].mesh.indices[index_offset + v];
 
 					float vx = attrib.vertices[3 * idx.vertex_index + 0];
@@ -150,8 +134,7 @@ namespace gps {
 				index_offset += fv;
 			}
 
-			// get material id
-			// Only try to read materials if the .mtl file is present
+			// only try to read materials if the .mtl file is present
 			size_t a = shapes[s].mesh.material_ids.size();
 
 			if (a > 0 && materials.size() > 0) {
@@ -162,7 +145,6 @@ namespace gps {
 					currentMaterial.diffuse = glm::vec3(materials[materialId].diffuse[0], materials[materialId].diffuse[1], materials[materialId].diffuse[2]);
 					currentMaterial.specular = glm::vec3(materials[materialId].specular[0], materials[materialId].specular[1], materials[materialId].specular[2]);
 
-					//ambient texture
 					std::string ambientTexturePath = materials[materialId].ambient_texname;
 
 					if (!ambientTexturePath.empty()) {
@@ -171,7 +153,6 @@ namespace gps {
 						textures.push_back(currentTexture);
 					}
 
-					//diffuse texture
 					std::string diffuseTexturePath = materials[materialId].diffuse_texname;
 
 					if (!diffuseTexturePath.empty()) {
@@ -180,7 +161,6 @@ namespace gps {
 						textures.push_back(currentTexture);
 					}
 
-					//specular texture
 					std::string specularTexturePath = materials[materialId].specular_texname;
 
 					if (!specularTexturePath.empty()) {
@@ -189,7 +169,6 @@ namespace gps {
 						textures.push_back(currentTexture);
 					}
 
-					//normal map ("map_bump" or "norm" in the .mtl file)
 					std::string normalTexturePath = materials[materialId].bump_texname.empty()
 						? materials[materialId].normal_texname : materials[materialId].bump_texname;
 
@@ -207,13 +186,12 @@ namespace gps {
 				textures.push_back(flatNormalTexture());
 			}
 			gps::Mesh mesh(vertices, indices, textures);
-			// windows, shop windows, windscreens: every model names its glass material "Glass" / "glass"
 			if (materialId >= 0 && materialId < (int)materials.size()) {
 				std::string name = materials[materialId].name;
 				for (char& c : name) c = (char)tolower(c);
 				mesh.glass = name.find("glass") != std::string::npos;
 				mesh.grass = name.find("grass") != std::string::npos;
-				mesh.paint = name.size() >= 5 && name.compare(name.size() - 5, 5, "paint") == 0;   // "...Paint"
+				mesh.paint = name.size() >= 5 && name.compare(name.size() - 5, 5, "paint") == 0; 
 				if (name == "gasphalt" || name == "groad" || name == "roadpaint") mesh.ground = 1;
 				else if (name == "pconcrete" || name == "psquare" || name == "phex" || name == "ppatterned" ||
 				         name.compare(0, 6, "pcobbl") == 0) mesh.ground = 2;
@@ -222,11 +200,9 @@ namespace gps {
 		}
 	}
 
-	// Retrieves a texture associated with the object - by its name and type
 	gps::Texture Model3D::LoadTexture(std::string path, std::string type) {
 		for (int i = 0; i < loadedTextures.size(); i++) {
 			if (loadedTextures[i].path == path) {
-				//already loaded texture
 				return loadedTextures[i];
 			}
 		}
@@ -241,15 +217,12 @@ namespace gps {
 		return currentTexture;
 	}
 
-	// Reads the pixel data from an image file and loads it into the video memory
 	GLuint Model3D::ReadTextureFromFile(const char* file_name) {
-		return loadTextureImage(file_name, true);   // sRGB colors + alpha channel (alpha test of the foliage)
+		return loadTextureImage(file_name, true); 
 	}
 
-	// One box per mesh (in model coordinates), used for collision detection.
-	// A building made of several meshes (tower, wing, ...) gets a tighter shape than a single box.
+	// one box per mesh 
 	void Model3D::BuildMerged(const std::vector<std::pair<const Model3D*, glm::mat4>>& copies, float tile) {
-		// the groups: (tile x, tile z, source model, its mesh)
 		std::map<std::tuple<int, int, const Model3D*, size_t>, std::pair<std::vector<Vertex>, std::vector<GLuint>>> groups;
 		for (const auto& copy : copies) {
 			const glm::mat4& m = copy.second;

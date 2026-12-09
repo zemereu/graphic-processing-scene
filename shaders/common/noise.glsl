@@ -1,4 +1,3 @@
-// value noise: smoothly interpolated random values on a grid (puddles, snow patches, smoke, patches of grass)
 float hash(vec2 p)
 {
     return fract(sin(dot(p, vec2(127.1f, 311.7f))) * 43758.5453f);

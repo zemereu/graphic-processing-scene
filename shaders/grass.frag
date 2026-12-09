@@ -13,7 +13,7 @@ uniform mat4 view;
 void main()
 {
     vec3 light = grassLight(bladeNormal, worldPos);
-    // darker at the root, where the blades shade each other
+
     vec3 color = bladeColor * light * mix(0.55f, 1.0f, along);
     fColor = vec4(applyFog(color, worldPos), 1.0f);
 }

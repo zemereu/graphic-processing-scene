@@ -1,25 +1,20 @@
 #include "App.hpp"
 
-// window
 gps::Window myWindow;
 
-// matrices
 glm::mat4 view;
 glm::mat4 projection;
 
-// camera
 gps::Camera myCamera(
     glm::vec3(40.0f, 35.0f, 380.0f),
     glm::vec3(40.0f, 35.0f, 0.0f),
     glm::vec3(0.0f, 1.0f, 0.0f));
 
-// time
 double lastFrameTime = 0.0;
 float deltaTime = 0.0f;
 
 GLboolean pressedKeys[1024];
 
-// shaders
 gps::Shader myBasicShader;
 
 GLenum glCheckError_(const char* file, int line) {

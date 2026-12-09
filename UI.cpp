@@ -20,9 +20,8 @@ bool showUI = true;
 void initUI() {
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
-    ImGui::GetIO().IniFilename = nullptr; // don't write imgui.ini next to the exe
+    ImGui::GetIO().IniFilename = nullptr; 
     ImGui::StyleColorsDark();
-    // must run after setWindowCallbacks(): ImGui chains to our callbacks instead of replacing them
     ImGui_ImplGlfw_InitForOpenGL(myWindow.getWindow(), true);
     ImGui_ImplOpenGL3_Init("#version 410");
 }
@@ -32,8 +31,6 @@ static void keyRow(const char* keys, const char* action) {
     ImGui::TableNextColumn(); ImGui::TextUnformatted(keys);
     ImGui::TableNextColumn(); ImGui::TextUnformatted(action);
 }
-
-// the sections of the control panel, top to bottom
 
 static void uiGraphics() {
     ImGui::SeparatorText("Graphics");
@@ -60,7 +57,7 @@ static void uiTimeOfDay() {
     ImGui::SeparatorText("Time of day");
     int hours = (int)timeOfDay, minutes = (int)((timeOfDay - hours) * 60.0f);
     char clock[8];
-    snprintf(clock, sizeof(clock), "%02d:%02d", hours, minutes);   // shown on the slider instead of the number
+    snprintf(clock, sizeof(clock), "%02d:%02d", hours, minutes);
     ImGui::SliderFloat("Time", &timeOfDay, 0.0f, 23.99f, clock);
     ImGui::Checkbox("Day cycle", &dayCycleRunning);
 }
@@ -75,21 +72,16 @@ static void uiWeather() {
     if (ImGui::Checkbox("Snow", &snow)) setSnow(snow);
     ImGui::SameLine();
     ImGui::Checkbox("Lightning", &lightningEnabled);
-    // the fog's density (exponential squared: at 1 / density meters it hides 63%): from a light haze to a fog
-    // that swallows the next street
     if (ImGui::SliderFloat("Fog density", &fogDensity, 0.0003f, 0.008f, "%.4f", ImGuiSliderFlags_Logarithmic)) {
         fogEnabled = true;
         applyFog();
     }
-    // Lab 12: the three fog formulas (the same density for all three)
     bool fogModeChanged = ImGui::RadioButton("Linear", &fogMode, FOG_LINEAR);
     ImGui::SameLine();
     fogModeChanged |= ImGui::RadioButton("Exp", &fogMode, FOG_EXP);
     ImGui::SameLine();
     fogModeChanged |= ImGui::RadioButton("Exp2", &fogMode, FOG_EXP2);
     if (fogModeChanged) applyFog();
-    // the grim winter look (screen.frag): the colors drained, cold, flat, dark corners, grain; "Russian winter"
-    // also brings the snow and a thick fog (off: the fog as it was)
     ImGui::SliderFloat("Winter filter", &gloomFilter, 0.0f, 1.0f, "%.2f");
     static bool winter = false;
     static float fogBefore = fogDensity;
@@ -190,7 +182,6 @@ static void uiKeyMap() {
     }
 }
 
-// the shadow map: the scene seen from the sun / moon (dark = close to the light), around the camera
 static void uiShadowMap() {
     ImGuiIO& io = ImGui::GetIO();
     const float size = 300.0f;
@@ -198,13 +189,13 @@ static void uiShadowMap() {
         ImVec2(1.0f, 1.0f));
     ImGui::Begin("Shadow map (view from the light)", &showShadowMap,
         ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
-    // flipped vertically: OpenGL textures start at the bottom, ImGui at the top
+    // flipped vertically - OpenGL textures start at the bottom, imgui at the top
     ImGui::Image((ImTextureID)shadowPreviewTexture, ImVec2(size, size), ImVec2(0.0f, 1.0f), ImVec2(1.0f, 0.0f));
     ImGui::End();
 }
 
 void renderUI() {
-    // with the cursor captured the (invisible) mouse must not click the UI
+    // when the mouse is invisible it can't click on the ui
     ImGuiIO& io = ImGui::GetIO();
     bool cursorFree = glfwGetInputMode(myWindow.getWindow(), GLFW_CURSOR) == GLFW_CURSOR_NORMAL;
     if (cursorFree) io.ConfigFlags &= ~ImGuiConfigFlags_NoMouse;
@@ -233,7 +224,7 @@ void renderUI() {
     }
 
     ImGui::Render();
-    // ImGui colors are already sRGB: drawing them through the sRGB framebuffer would wash them out
+    // ImGui colors are already sRGB
     glDisable(GL_FRAMEBUFFER_SRGB);
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
     glEnable(GL_FRAMEBUFFER_SRGB);
@@ -244,7 +235,7 @@ void showLoading(float progress, const char* what) {
     glfwGetFramebufferSize(myWindow.getWindow(), &width, &height);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(0, 0, width, height);
-    glClearColor(0.008f, 0.008f, 0.01f, 1.0f);   // (the window is sRGB: this is a dark grey)
+    glClearColor(0.008f, 0.008f, 0.01f, 1.0f);   // the window is sRGB, this is dark grey
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
     ImGui_ImplOpenGL3_NewFrame();
@@ -266,7 +257,7 @@ void showLoading(float progress, const char* what) {
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 
     glfwSwapBuffers(myWindow.getWindow());
-    glfwPollEvents();   // the window stays responsive (it can be moved, closed)
+    glfwPollEvents();
 }
 
 void shutdownUI() {

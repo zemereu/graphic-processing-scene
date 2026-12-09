@@ -1,11 +1,3 @@
-//
-//  Shader.cpp
-//  Lab3
-//
-//  Created by CGIS on 05/10/2016.
-//  Copyright © 2016 CGIS. All rights reserved.
-//
-
 #include "Shader.hpp"
 
 #include <set>
@@ -63,15 +55,11 @@ namespace gps {
         glUniformMatrix4fv(location(shaderProgram, name), count, GL_FALSE, glm::value_ptr(values[0]));
     }
 
-    // the folder of a file ("shaders/common/fog.glsl" -> "shaders/common/")
     static std::string folderOf(const std::string& path) {
         size_t slash = path.find_last_of("/\\");
         return slash == std::string::npos ? std::string() : path.substr(0, slash + 1);
     }
 
-    // GLSL has no #include: a line  #include "file"  is replaced here by the text of that file (its path relative
-    // to the file that includes it). Each file goes in only once, so two includes of the same file (directly or
-    // through another one) don't declare its uniforms and functions twice.
     static std::string expandIncludes(const std::string& fileName, std::set<std::string>& included, int depth) {
         std::ifstream shaderFile(fileName);
         if (!shaderFile) {
@@ -101,15 +89,14 @@ namespace gps {
     }
 
     std::string Shader::readShaderFile(std::string fileName) {
-        std::set<std::string> included;   // a new set for each shader: every shader gets its own copy of the files
+        std::set<std::string> included; 
         return expandIncludes(fileName, included, 0);
     }
     
     void Shader::shaderCompileLog(GLuint shaderId) {
         GLint success;
         GLchar infoLog[512];
-        
-        //check compilation info
+
         glGetShaderiv(shaderId, GL_COMPILE_STATUS, &success);
 
         if(!success) {
@@ -122,8 +109,7 @@ namespace gps {
     void Shader::shaderLinkLog(GLuint shaderProgramId) {
         GLint success;
         GLchar infoLog[512];
-        
-        //check linking info
+ 
         glGetProgramiv(shaderProgramId, GL_LINK_STATUS, &success);
         if(!success) {
             glGetProgramInfoLog(shaderProgram, 512, NULL, infoLog);
@@ -132,34 +118,28 @@ namespace gps {
     }
     
     void Shader::loadShader(std::string vertexShaderFileName, std::string fragmentShaderFileName) {
-        //read, parse and compile the vertex shader
         std::string v = readShaderFile(vertexShaderFileName);
         const GLchar* vertexShaderString = v.c_str();
         GLuint vertexShader;
         vertexShader = glCreateShader(GL_VERTEX_SHADER);
         glShaderSource(vertexShader, 1, &vertexShaderString, NULL);
         glCompileShader(vertexShader);
-        //check compilation status
         shaderCompileLog(vertexShader);
         
-        //read, parse and compile the vertex shader
         std::string f = readShaderFile(fragmentShaderFileName);
         const GLchar* fragmentShaderString = f.c_str();
         GLuint fragmentShader;
         fragmentShader = glCreateShader(GL_FRAGMENT_SHADER);
         glShaderSource(fragmentShader, 1, &fragmentShaderString, NULL);
         glCompileShader(fragmentShader);
-        //check compilation status
         shaderCompileLog(fragmentShader);
         
-        //attach and link the shader programs
         this->shaderProgram = glCreateProgram();
         glAttachShader(this->shaderProgram, vertexShader);
         glAttachShader(this->shaderProgram, fragmentShader);
         glLinkProgram(this->shaderProgram);
         glDeleteShader(vertexShader);
         glDeleteShader(fragmentShader);
-        //check linking info
         shaderLinkLog(this->shaderProgram);
     }
     

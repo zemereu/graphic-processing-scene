@@ -1,14 +1,9 @@
-// The light on the grass (grass.frag, grass_tuft.frag): the sun / moon (thin blades let light through: lit from
-// either side, and a little from above whatever their direction), its shadow, the street lamps, and the fog as on the
-// other objects. The including shader declares `uniform mat4 view;` before this file.
-uniform vec3 lightDir;       // towards the sun / moon (world space)
+uniform vec3 lightDir;
 uniform vec3 lightColor;
 uniform vec3 ambientColor;
-// street lamps
 uniform int numPointLights;
 uniform vec3 pointLightPos[16];
 uniform vec3 pointLightColor;
-// shadows: the shadow map of the main pass (same as basic.frag), one sample is enough for a blade of grass
 uniform bool shadowsEnabled;
 uniform sampler2D shadowMap;
 uniform mat4 lightSpaceMatrix;
@@ -26,7 +21,6 @@ float shadowAt(vec3 p)
     return shadow * (1.0f - smoothstep(0.8f, 1.0f, edge));
 }
 
-// the light reaching a blade / a tuft with this normal at p (world space)
 vec3 grassLight(vec3 normal, vec3 p)
 {
     float diffuse = 0.6f * abs(dot(normal, lightDir)) + 0.4f * max(lightDir.y, 0.0f);
@@ -38,7 +32,6 @@ vec3 grassLight(vec3 normal, vec3 p)
     return light;
 }
 
-// the fog: the haze color (the sky just above the horizon, blurred) and how much of it, from the distance
 vec3 applyFog(vec3 color, vec3 p)
 {
     vec3 camera = -transpose(mat3(view)) * view[3].xyz;

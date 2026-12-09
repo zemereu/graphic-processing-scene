@@ -200,6 +200,7 @@
     <ClInclude Include="Traffic.hpp" />
     <ClInclude Include="UI.hpp" />
     <ClInclude Include="Weather.hpp" />
+    <ClInclude Include="Window.h" />
     <ClInclude Include="Window.hpp" />
   </ItemGroup>
   <ItemGroup>

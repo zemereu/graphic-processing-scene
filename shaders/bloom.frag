@@ -1,15 +1,12 @@
 #version 410 core
 
-// bloom (glow around very bright pixels), in two steps drawn on the fullscreen triangle (screen.vert):
-//   mode 0 - bright pass: keeps only what is brighter than the threshold (soft knee, no hard edge)
-//   mode 1 - blur: separable Gaussian, 9 taps along one direction; applied back and forth several times
 in vec2 texCoords;
 out vec4 fColor;
 
 uniform sampler2D image;
 uniform int mode;
-uniform vec2 direction;     // blur: one texel along x or along y
-uniform float threshold;    // bright pass: linear brightness where the glow starts
+uniform vec2 direction;
+uniform float threshold;
 
 const float weights[5] = float[](0.227027f, 0.1945946f, 0.1216216f, 0.054054f, 0.016216f);
 

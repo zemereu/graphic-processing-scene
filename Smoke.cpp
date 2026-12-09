@@ -11,14 +11,11 @@ bool smokeEnabled = true;
 gps::Shader smokeShader;
 GLuint smokeVAO = 0, smokeQuadVBO = 0, smokeSeedVBO = 0;
 int smokeMaxParticles = 0;
-static std::vector<glm::vec4> smokeSeeds;   // the puffs' seeds, kept to sort them every frame
+static std::vector<glm::vec4> smokeSeeds;  
 
-// positions in the power plant model (models/power_plant), moved to where the plant stands
 const std::vector<SmokeEmitter> SMOKE_EMITTERS = {
-    // the ventilation stack (60 m): a thin grey plume
     { glm::vec3(-89.0f, 60.5f, -4.0f), 1.5f, 300, 25.0f, 4.0f, 3.0f, 26.0f,
       glm::vec3(0.62f, 0.62f, 0.64f), 0.35f },
-    // the cooling tower (72 m, 26 m wide at the top): broad white steam
     { glm::vec3(225.0f, 72.0f, -15.0f), 18.0f, 400, 26.0f, 2.5f, 14.0f, 42.0f,
       glm::vec3(0.95f, 0.95f, 0.97f), 0.2f },
 };
@@ -26,7 +23,6 @@ const std::vector<SmokeEmitter> SMOKE_EMITTERS = {
 void initSmoke() {
     smokeShader.loadShader("shaders/smoke.vert", "shaders/smoke.frag");
 
-    // one quad (triangle strip), drawn once per particle (instancing); each instance has its own random seed
     const float corners[] = { -1.0f, -1.0f, 1.0f, -1.0f, -1.0f, 1.0f, 1.0f, 1.0f };
     for (const SmokeEmitter& e : SMOKE_EMITTERS) smokeMaxParticles = glm::max(smokeMaxParticles, e.particles);
     std::mt19937 rng(11);
@@ -48,11 +44,10 @@ void initSmoke() {
     glBufferData(GL_ARRAY_BUFFER, seeds.size() * sizeof(glm::vec4), seeds.data(), GL_DYNAMIC_DRAW);
     glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(glm::vec4), (void*)0);
     glEnableVertexAttribArray(1);
-    glVertexAttribDivisor(1, 1);   // one seed per particle, not per vertex
+    glVertexAttribDivisor(1, 1); 
     glBindVertexArray(0);
 }
 
-// where a puff is now (its center): the same formula as smoke.vert
 glm::vec3 smokePuffPosition(const SmokeEmitter& e, const glm::vec3& source, const glm::vec4& seed, float time,
                             const glm::vec2& wind) {
     float age = glm::fract(time / e.lifetime + seed.x);
@@ -83,11 +78,9 @@ void renderSmoke() {
 
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glDepthMask(GL_FALSE);   // hidden by the buildings in front; among themselves the order decides (sorted below)
+    glDepthMask(GL_FALSE);   
     glDisable(GL_CULL_FACE);
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
-    // transparent objects (Lab 12): drawn after the opaque ones, from the farthest to the nearest - the emitters,
-    // then the puffs of each one - so each puff blends over the ones behind it
     glm::vec3 eye = cameraPosition();
     std::vector<int> emitters;
     std::vector<glm::vec3> sources;

@@ -4,7 +4,7 @@
 #include "Scene.hpp"
 #include "Traffic.hpp"
 #include "Birds.hpp"
-#include "miniaudio.h"   // the sounds
+#include "miniaudio.h"  
 
 #include <random>
 
@@ -19,14 +19,14 @@ static bool loopReady[SOUND_LOOPS] = {};
 static float loopVolume[SOUND_LOOPS] = {};
 static ma_sound thunderSound;
 static bool thunderReady = false;
-static float thunderDelay = -1.0f;    // seconds after the flash; < 0: no thunder coming
+static float thunderDelay = -1.0f;    
 static float lastSinceStrike = 1000.0f;
 static std::mt19937 soundRng(3);
 static const char* MUSIC_FILE = "sounds/kletka.mp3";
 const float MUSIC_VOLUME = 0.8f;
 static ma_sound music;
-static int musicState = 0;      // 0: not loaded yet, 1: loaded, -1: no file
-static bool musicOn = false;    // a tour is running
+static int musicState = 0;    
+static bool musicOn = false;
 static float ambientScale = 1.0f;
 
 void initSound() {
@@ -44,7 +44,6 @@ void initSound() {
         }
         ma_sound_set_looping(&loops[i], MA_TRUE);
         ma_sound_set_volume(&loops[i], 0.0f);
-        // each loop starts at another point, so they don't line up the same way every time
         ma_sound_seek_to_pcm_frame(&loops[i], (ma_uint64)(soundRng() % 100000));
         ma_sound_start(&loops[i]);
     }
@@ -62,15 +61,14 @@ void updateSound() {
     target[SOUND_TRAFFIC] = trafficEnabled ? 0.2f + 0.3f * dayFactor : 0.0f;
     target[SOUND_BIRDS] = (birdsEnabled && !falling) ? 0.5f * glm::smoothstep(0.4f, 0.9f, dayFactor) : 0.0f;
     target[SOUND_CRICKETS] = (!falling && snowCover < 0.1f) ? 0.35f * (1.0f - glm::smoothstep(0.1f, 0.5f, dayFactor)) : 0.0f;
-    float k = 1.0f - exp(-1.5f * glm::min(deltaTime, 0.1f));   // they fade in / out in about a second
-    ambientScale += ((musicOn && musicState > 0 ? 0.35f : 1.0f) - ambientScale) * k;   // quieter under the music
+    float k = 1.0f - exp(-1.5f * glm::min(deltaTime, 0.1f));  
+    ambientScale += ((musicOn && musicState > 0 ? 0.35f : 1.0f) - ambientScale) * k;   
     for (int i = 0; i < SOUND_LOOPS; i++) {
         if (!loopReady[i]) continue;
         loopVolume[i] += (target[i] * ambientScale - loopVolume[i]) * k;
         ma_sound_set_volume(&loops[i], loopVolume[i]);
     }
     if (loopReady[SOUND_WIND]) ma_sound_set_pitch(&loops[SOUND_WIND], 0.85f + windSpeed / 50.0f);
-    // the thunder: a new flash (sinceStrike went back to 0) -> its sound 0.5 - 3 s later (farther: later, quieter)
     if (sinceStrike < lastSinceStrike) {
         thunderDelay = std::uniform_real_distribution<float>(0.5f, 3.0f)(soundRng);
     }
@@ -86,7 +84,7 @@ void updateSound() {
 void startTourMusic() {
     musicOn = true;
     if (!audioReady) return;
-    if (musicState == 0) {   // loaded the first time it's needed, streamed from the file
+    if (musicState == 0) {  
         musicState = ma_sound_init_from_file(&audioEngine, MUSIC_FILE, MA_SOUND_FLAG_STREAM, NULL, NULL, &music)
             == MA_SUCCESS ? 1 : -1;
         if (musicState < 0) std::cerr << "No " << MUSIC_FILE << ": the tour runs without music" << std::endl;

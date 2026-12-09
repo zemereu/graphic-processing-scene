@@ -5,23 +5,21 @@
 #include <cfloat>
 #include <fstream>
 
-// collision detection: the camera is a sphere that can't enter the buildings' boxes
-const float CAMERA_RADIUS = 1.5f;      // meters
-const float CAMERA_MIN_HEIGHT = 1.8f;  // eye height above the ground (terrain height map)
+// collision detection - camera is a sphere that can't enter the builidings' bounding boxex
+const float CAMERA_RADIUS = 1.5f;
+const float CAMERA_MIN_HEIGHT = 1.8f; 
 bool collisionsEnabled = true;
 std::vector<gps::BoundingBox> satuMareBounds, genexBounds, restaurantBounds, panoramaBounds,
-telefoaneBounds, lampPostBounds, floodlightBounds; // model space, from the meshes
-std::vector<gps::BoundingBox> worldColliders; // world space, rebuilt every frame (some objects move)
+telefoaneBounds, lampPostBounds, floodlightBounds; 
+std::vector<gps::BoundingBox> worldColliders; 
 std::vector<gps::BoundingBox> motherlandBounds, romanitaBounds, powerPlantBounds, dugaBounds, pripyatBounds,
 ferrisSupportBounds, ferrisWheelBounds;
 std::vector<gps::BoundingBox> cityNorthBounds, citySouthBounds;
 
-// terrain height map (generated offline together with the terrain),
-// used to keep the camera above the ground: heights on a regular grid, read once at startup
 struct HeightMap {
-    float x0 = 0.0f, z0 = 0.0f, step = 1.0f;   // world position of the first sample, grid spacing
+    float x0 = 0.0f, z0 = 0.0f, step = 1.0f;
     int nx = 0, nz = 0;
-    std::vector<float> heights;                // nz rows of nx values
+    std::vector<float> heights;
 };
 HeightMap terrainHeights;
 
@@ -43,7 +41,6 @@ void initColliders() {
     citySouthBounds = citySouth.GetMeshBounds();
     loadHeightMap("models/terrain/terrain_height.txt");
 
-    // collision shapes, computed once from the meshes
     satuMareBounds = satuMare.GetMeshBounds();
     genexBounds = genex.GetMeshBounds();
     restaurantBounds = genexRestaurant.GetMeshBounds();
@@ -60,7 +57,6 @@ void initColliders() {
     ferrisWheelBounds = ferrisWheel.GetMeshBounds();
 }
 
-// box in model space -> box in world space that contains it (the 8 corners are transformed)
 gps::BoundingBox transformBox(const gps::BoundingBox& box, const glm::mat4& m) {
     gps::BoundingBox result = { glm::vec3(FLT_MAX), glm::vec3(-FLT_MAX) };
     for (int i = 0; i < 8; i++) {
@@ -104,7 +100,6 @@ void updateColliders() {
     }
 }
 
-// ground height under (x, z): bilinear interpolation between the 4 nearest samples
 float groundHeight(float x, float z) {
     const HeightMap& m = terrainHeights;
     if (m.heights.empty()) return 0.0f;
@@ -117,7 +112,6 @@ float groundHeight(float x, float z) {
     return glm::mix(glm::mix(h00, h10, tx), glm::mix(h01, h11, tx), tz);
 }
 
-// sphere vs box: the closest point of the box to the sphere center must be farther than the radius
 bool collides(const glm::vec3& center) {
     for (const gps::BoundingBox& box : worldColliders) {
         glm::vec3 closest = glm::clamp(center, box.min, box.max);
@@ -129,8 +123,6 @@ bool collides(const glm::vec3& center) {
     return false;
 }
 
-// moves the camera, but stops it at walls; the free components of the move are kept,
-// so the camera slides along a wall instead of getting stuck on it
 void moveCamera(gps::MOVE_DIRECTION direction, float distance) {
     glm::vec3 oldPos = myCamera.getPosition();
     myCamera.move(direction, distance);
@@ -138,7 +130,7 @@ void moveCamera(gps::MOVE_DIRECTION direction, float distance) {
 
     glm::vec3 newPos = myCamera.getPosition();
     newPos.y = glm::max(newPos.y, groundHeight(newPos.x, newPos.z) + CAMERA_MIN_HEIGHT);
-    if (!collides(newPos) || collides(oldPos)) { // already inside (e.g. collisions just turned on): let it out
+    if (!collides(newPos) || collides(oldPos)) { // if camera inside object and collision turned on let it out
         myCamera.setPosition(newPos);
         return;
     }

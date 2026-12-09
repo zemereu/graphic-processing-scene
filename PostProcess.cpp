@@ -8,13 +8,12 @@
 bool bloomEnabled = true;
 gps::Shader bloomShader;
 float gloomFilter = 0.0f;
-GLuint bloomFBO[2] = { 0, 0 }, bloomTexture[2] = { 0, 0 };   // ping-pong for the blur
+GLuint bloomFBO[2] = { 0, 0 }, bloomTexture[2] = { 0, 0 };
 
 void initPostProcess() {
     bloomShader.loadShader("shaders/screen.vert", "shaders/bloom.frag");
 }
 
-// the half-resolution targets of the bloom (made again when the window changes size)
 void createPostProcessBuffers(int width, int height) {
     int w = glm::max(width / 2, 1), h = glm::max(height / 2, 1);
     for (int i = 0; i < 2; i++) createTarget(bloomFBO[i], bloomTexture[i], w, h, GL_RGBA16F);
@@ -35,19 +34,16 @@ void bindTexture(int unit, GLuint texture) {
     glBindTexture(GL_TEXTURE_2D, texture);
 }
 
-// bloom: the parts brighter than the threshold, blurred at half resolution, end up in bloomTexture[0]
 void renderBloom() {
     bloomShader.useShaderProgram();
     bloomShader.setInt("image", 0);
     bloomShader.setFloat("threshold", BLOOM_THRESHOLD);
 
-    // bright pass (the half-size target also averages 2x2 pixels)
     glBindFramebuffer(GL_FRAMEBUFFER, bloomFBO[0]);
     bloomShader.setInt("mode", 0);
     bindTexture(0, resolveTexture);
     drawFullscreen();
 
-    // Gaussian blur, separable: horizontal into [1], vertical back into [0], repeated (each repeat widens the glow)
     bloomShader.setInt("mode", 1);
     glm::vec2 texel(1.0f / glm::max(sceneWidth / 2, 1), 1.0f / glm::max(sceneHeight / 2, 1));
     for (int i = 0; i < BLOOM_BLUR_PASSES; i++) {
@@ -62,8 +58,6 @@ void renderBloom() {
     }
 }
 
-// the bloom only makes sense on the solid image: in the wireframe / points view modes the lines and the points are
-// shown as they are (only the tone mapping is kept, so the colors stay the same)
 bool postProcessActive() {
     return viewMode == VIEW_SOLID;
 }
@@ -72,7 +66,7 @@ void renderPostProcess() {
     if (!postProcessActive() || !bloomEnabled) return;
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
     glDisable(GL_DEPTH_TEST);
-    glDisable(GL_FRAMEBUFFER_SRGB);   // linear values, not colors for the screen
+    glDisable(GL_FRAMEBUFFER_SRGB); 
     glViewport(0, 0, glm::max(sceneWidth / 2, 1), glm::max(sceneHeight / 2, 1));
 
     renderBloom();
@@ -85,9 +79,8 @@ void renderPostProcess() {
     applyViewMode();
 }
 
-// draws the resolved scene over the whole window: + bloom, exposed, then tone mapped
 void renderScreenQuad() {
-    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL); // the wireframe/points view modes apply to the scene, not to this copy
+    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL); 
     glDisable(GL_DEPTH_TEST);
     screenShader.useShaderProgram();
     screenShader.setInt("screenTexture", 0);

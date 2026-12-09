@@ -7,13 +7,9 @@
 #include <random>
 #include <sstream>
 
-// ==============================================================================================================
-// Traffic
-// ==============================================================================================================
-
-const float CAR_GAP = 2.5f;                       // meters between two cars that stand in a queue
+const float CAR_GAP = 2.5f;                
 bool trafficEnabled = true;
-int trafficCars = 200;                            // how many cars drive on the roads
+int trafficCars = 200;                     
 std::vector<TrafficLane> trafficLanes;
 std::vector<Car> cars;
 std::mt19937 trafficRng(7);
@@ -80,7 +76,6 @@ void loadTrolleyRoute(const char* path) {
             if (ls >> stop.index >> stop.s) trolleyStops.push_back(stop);
         }
     }
-    // a route whose lanes are not all in the traffic graph is not used
     for (int lane : trolleyRoute) {
         if (lane < 0 || lane >= (int)trafficLanes.size()) { trolleyRoute.clear(); trolleyStops.clear(); return; }
     }
@@ -92,7 +87,6 @@ int pickNextLane(int lane) {
     return next[pick(trafficRng)];
 }
 
-// the cars are spread over the lanes (not the junctions), at least 12 m apart
 void initTraffic() {
     cars.clear();
     for (TrafficLane& lane : trafficLanes) lane.occupants = 0;
@@ -121,13 +115,11 @@ void initTraffic() {
         }
         if (!free) continue;
         float eagerness = 0.85f + 0.25f * unit(trafficRng);
-        // the trucks and the buses are slower
         if (length > 6.0f) eagerness *= 0.8f;
         cars.push_back(Car{ lane, s, trafficLanes[lane].speed * eagerness, eagerness, pickNextLane(lane),
                             type, vehiclePaint((unsigned int)trafficRng()), 0.0f });
         trafficLanes[lane].occupants++;
     }
-    // the trolleybuses: spread along their loop
     if (trolleyRoute.empty()) return;
     for (int b = 0; b < TROLLEYBUSES; b++) {
         int index = (int)(trolleyRoute.size() * b / TROLLEYBUSES);
@@ -136,11 +128,9 @@ void initTraffic() {
         Car bus{ lane, 0.5f * VEHICLES[TROLLEYBUS].length + 1.0f, 0.0f, 0.8f,
                  trolleyRoute[(index + 1) % trolleyRoute.size()], TROLLEYBUS, glm::vec3(1.0f), 0.0f };
         bus.route = index;
-        // the first stop ahead of it
         bus.stop = 0;
         while (bus.stop < (int)trolleyStops.size() && trolleyStops[bus.stop].index < index) bus.stop++;
         if (bus.stop >= (int)trolleyStops.size()) bus.stop = 0;
-        // no car right there
         for (int i = (int)cars.size() - 1; i >= 0; i--) {
             if (cars[i].lane == lane && fabs(cars[i].s - bus.s) < 14.0f) {
                 trafficLanes[lane].occupants--;
@@ -152,7 +142,6 @@ void initTraffic() {
     }
 }
 
-// a junction curve can be entered if nobody is on a curve that crosses it and there is room after it
 bool junctionFree(int lane) {
     const TrafficLane& curve = trafficLanes[lane];
     for (int other : curve.conflicts) {
@@ -164,15 +153,12 @@ bool junctionFree(int lane) {
 void updateTraffic() {
     if (!trafficEnabled || trafficLanes.empty()) return;
     float dt = glm::min(deltaTime, 0.1f);
-    // the cars of each lane, in the order they drive
     std::vector<std::vector<int>> onLane(trafficLanes.size());
     for (int i = 0; i < (int)cars.size(); i++) onLane[cars[i].lane].push_back(i);
     for (std::vector<int>& list : onLane) {
         std::sort(list.begin(), list.end(), [](int a, int b) { return cars[a].s < cars[b].s; });
     }
-    // the vehicles are placed by their middle: half of their length in front of it and behind it
     auto half = [&](int i) { return 0.5f * VEHICLES[cars[i].model].length; };
-    // the rear of the last car on a lane (from the lane's start); FLT_MAX if the lane is empty
     auto firstCar = [&](int lane) {
         return onLane[lane].empty() ? FLT_MAX : cars[onLane[lane].front()].s - half(onLane[lane].front());
     };
@@ -180,7 +166,6 @@ void updateTraffic() {
         Car& car = cars[i];
         const TrafficLane& lane = trafficLanes[car.lane];
         float toEnd = lane.length - car.s;
-        // the obstacle in front: the next car on this lane, or the last car on the next lane
         float gap = FLT_MAX;
         const std::vector<int>& here = onLane[car.lane];
         auto it = std::find(here.begin(), here.end(), i);
@@ -188,7 +173,6 @@ void updateTraffic() {
             gap = cars[*(it + 1)].s - half(*(it + 1)) - car.s - half(i);
         } else {
             gap = toEnd + firstCar(car.next) - half(i);
-            // a junction curve: also the car after it, so nobody stops in the middle of the junction
             const TrafficLane& next = trafficLanes[car.next];
             if (next.junction >= 0 && !next.next.empty()) {
                 gap = glm::min(gap, toEnd + next.length + firstCar(next.next[0]) - half(i));
@@ -197,7 +181,6 @@ void updateTraffic() {
                 if (lane.junction < 0 && blocked && car.waited < 8.0f) gap = glm::min(gap, toEnd - half(i) + 1.0f);
             }
         }
-        // a trolleybus stops at the stops of its line: the stop is an obstacle until it has waited there
         if (car.route >= 0 && !trolleyStops.empty()) {
             const TrolleyStop& stop = trolleyStops[car.stop];
             if (stop.index == car.route) {
@@ -210,7 +193,7 @@ void updateTraffic() {
                         car.stop = (car.stop + 1) % (int)trolleyStops.size();
                     }
                 } else {
-                    car.stop = (car.stop + 1) % (int)trolleyStops.size();   // passed it (it started behind it)
+                    car.stop = (car.stop + 1) % (int)trolleyStops.size();  
                 }
             }
         }
@@ -218,13 +201,12 @@ void updateTraffic() {
         car.speed = car.speed < target ? glm::min(target, car.speed + 3.0f * dt) : glm::max(target, car.speed - 9.0f * dt);
         car.waited = (car.speed < 0.3f && toEnd - half(i) < 4.0f) ? car.waited + dt : 0.0f;
         car.s += car.speed * dt;
-        // on into the next lane (possibly more than one if the lane is very short)
         while (car.s >= trafficLanes[car.lane].length) {
             car.s -= trafficLanes[car.lane].length;
             trafficLanes[car.lane].occupants--;
             car.lane = car.next;
             trafficLanes[car.lane].occupants++;
-            if (car.route >= 0) {   // a trolleybus: the next lane of its loop
+            if (car.route >= 0) {   
                 car.route = (car.route + 1) % (int)trolleyRoute.size();
                 car.next = trolleyRoute[(car.route + 1) % trolleyRoute.size()];
             } else {
@@ -234,7 +216,6 @@ void updateTraffic() {
     }
 }
 
-// position and orientation of a car on its lane (it faces +X in model space)
 glm::mat4 carMatrix(const Car& car) {
     const TrafficLane& lane = trafficLanes[car.lane];
     int i = (int)(std::upper_bound(lane.distance.begin(), lane.distance.end(), car.s) - lane.distance.begin()) - 1;
@@ -252,17 +233,13 @@ glm::mat4 carMatrix(const Car& car) {
     return m;
 }
 
-// ==============================================================================================================
-// Pedestrians
-// ==============================================================================================================
-
 bool pedestriansEnabled = true;
 const char* PEDESTRIAN_KIND_NAMES[PEDESTRIAN_KINDS] = { "man", "man_old", "man_cap", "woman", "woman_bun", "babushka" };
 gps::Model3D pedestrianBodies[PEDESTRIAN_KINDS], pedestrianThigh, pedestrianShin, pedestrianArm;
 std::vector<Walk> walks;
 std::vector<Pedestrian> pedestrians;
 static std::mt19937 pedestrianRng(11);
-const float STRIDE = 1.4f;   // meters per two steps (one swing of the legs back and forth)
+const float STRIDE = 1.4f;
 
 void loadWalks(const char* path) {
     std::ifstream in(path);
@@ -293,13 +270,11 @@ void loadWalks(const char* path) {
 void initPedestrians() {
     pedestrians.clear();
     if (walks.empty()) return;
-    // muted coats and jackets of the '80s, dark trousers (sRGB)
     static const unsigned char coats[][3] = {
         { 90, 70, 55 }, { 60, 65, 75 }, { 120, 40, 35 }, { 45, 55, 45 }, { 150, 130, 100 }, { 70, 80, 110 },
         { 160, 150, 140 }, { 35, 35, 38 }, { 110, 90, 50 }, { 130, 60, 80 }, { 80, 100, 90 }, { 180, 170, 150 } };
     static const unsigned char trousers[][3] = {
         { 30, 32, 40 }, { 45, 45, 48 }, { 60, 50, 40 }, { 25, 25, 27 }, { 70, 72, 78 }, { 40, 45, 70 } };
-    // under a dress or a coat: stockings
     static const unsigned char stockings[][3] = { { 200, 160, 135 }, { 185, 150, 125 }, { 40, 36, 36 }, { 70, 60, 55 } };
     auto linear = [](const unsigned char* c) { return glm::pow(glm::vec3(c[0], c[1], c[2]) / 255.0f, glm::vec3(2.2f)); };
     std::vector<float> weights;
@@ -338,7 +313,7 @@ void updatePedestrians() {
         const Walk& w = walks[p.walk];
         p.s += p.dir * p.speed * dt;
         p.phase = fmod(p.phase + p.speed * dt / STRIDE * glm::two_pi<float>(), glm::two_pi<float>());
-        if (p.s > w.length || p.s < 0.0f) {   // the end of the way: a moment there, then back
+        if (p.s > w.length || p.s < 0.0f) { 
             p.s = glm::clamp(p.s, 0.0f, w.length);
             p.dir = -p.dir;
             p.pause = 0.5f + 3.5f * unit(pedestrianRng);
@@ -355,12 +330,11 @@ PedestrianPose pedestrianPose(const Pedestrian& p) {
     glm::vec3 along = w.points[i + 1] - w.points[i];
     along.y = 0.0f;
     glm::vec3 forward = glm::normalize(along) * p.dir;
-    glm::vec3 side = glm::normalize(glm::cross(forward, glm::vec3(0.0f, 1.0f, 0.0f)));   // the right-hand side
+    glm::vec3 side = glm::normalize(glm::cross(forward, glm::vec3(0.0f, 1.0f, 0.0f))); 
     position += side * p.side;
-    // the steps: the legs swing, the arms the other way; standing: still
     float moving = p.pause > 0.0f ? 0.0f : 1.0f;
     float swing = glm::radians(22.0f) * sin(p.phase) * moving;
-    position.y += 0.02f * fabs(cos(p.phase)) * moving;   // a little up at each step
+    position.y += 0.02f * fabs(cos(p.phase)) * moving;  
     glm::mat4 m(1.0f);
     m[0] = glm::vec4(forward, 0.0f);
     m[1] = glm::vec4(0.0f, 1.0f, 0.0f, 0.0f);
@@ -369,12 +343,10 @@ PedestrianPose pedestrianPose(const Pedestrian& p) {
     m = glm::scale(m, glm::vec3(p.scale));
     PedestrianPose pose;
     const glm::vec3 z(0.0f, 0.0f, 1.0f);
-    pose.body = glm::rotate(m, glm::radians(-2.5f) * moving, z);   // leaning forward a little as one walks
-    // the joints (tools/pedestrians.py): the hips, the knees 0.44 m lower, the shoulders
+    pose.body = glm::rotate(m, glm::radians(-2.5f) * moving, z);   
     for (int k = 0; k < 2; k++) {
         float sign = k == 0 ? 1.0f : -1.0f;
         float hip = sign * swing;
-        // the knee bends while the leg swings forward (the foot off the ground), nearly straight while it carries
         float forward = glm::max(0.0f, sign * (float)cos(p.phase)) * moving;
         float knee = glm::radians(4.0f + 50.0f * forward * forward);
         pose.thighs[k] = glm::rotate(glm::translate(m, glm::vec3(0.0f, 0.92f, sign * 0.095f)), hip, z);
