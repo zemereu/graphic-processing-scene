@@ -21,7 +21,6 @@ extern bool flatShading;
 extern bool antialiasingEnabled;
 extern GLuint msaaFBO, msaaColorRBO, msaaDepthRBO;   // multisampled color + depth
 extern GLuint resolveFBO, resolveTexture;            // single-sampled result, read by the screen pass
-extern GLuint resolveDepthTexture;                   // its depth, for the post-processing (SSAO, god rays)
 extern int sceneWidth, sceneHeight;
 extern gps::Shader screenShader;
 extern GLuint screenVAO;                             // empty: the fullscreen triangle comes from gl_VertexID

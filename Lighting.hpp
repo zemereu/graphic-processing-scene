@@ -90,23 +90,21 @@ void renderSkybox();     // after the opaque objects: only the pixels they left 
 //
 // Shadow mapping (Lab 9) for the directional light (sun / moon): the scene is first drawn from the light into depth
 // textures; a fragment is in shadow if something closer to the light covers it there.
-// Cascaded shadow maps: one map over the whole view would give blurry, blocky shadows near the camera, so the view is
-// cut by distance into SHADOW_CASCADES slices and each slice gets its own map: a small, sharp one near the camera,
-// bigger ones further away (the further, the less detail is needed - a texel covers fewer pixels there).
+// One shadow map, centered a little ahead of the camera and following it: it covers SHADOW_HALF_SIZE meters on each
+// side; the shadows fade out towards its edge. Its center is snapped to whole texels, so the shadow edges stay still
+// while the camera moves.
 // ==============================================================================================================
 
-const int SHADOW_CASCADES = 3;
-const int SHADOW_MAP_SIZE = 2048;   // per cascade
-// where each cascade ends (meters from the camera, along the view direction); the first starts at the near plane
-const float CASCADE_SPLITS[SHADOW_CASCADES + 1] = { 0.5f, 30.0f, 130.0f, 600.0f };
-const float SHADOW_CASTER_RANGE = 1500.0f;  // meters towards the light beyond a cascade: what stands there still casts
-                                            // shadows into it (the mountains, a tall building when the sun is low)
+const int SHADOW_MAP_SIZE = 4096;
+const float SHADOW_HALF_SIZE = 160.0f;      // meters: the shadow map covers 320 x 320 m around the camera
+const float SHADOW_CASTER_RANGE = 1500.0f;  // meters towards the light beyond the shadow map's box: what stands there
+                                            // still casts shadows into it (the mountains, a tall building, low sun)
 extern bool shadowsEnabled;
-extern bool showShadowMap;              // preview of the cascades in the UI
-extern GLuint depthMapFBO, depthMapTexture;   // depth texture array, one layer per cascade
+extern bool showShadowMap;              // preview of the shadow map in the UI
+extern GLuint depthMapFBO, depthMapTexture;   // the depth texture (what the sun / moon "sees")
 extern gps::Shader depthMapShader;
-extern glm::mat4 lightSpaceMatrices[SHADOW_CASCADES];
-extern GLuint shadowPreviewTexture[SHADOW_CASCADES];   // the cascades in grayscale, for the UI
+extern glm::mat4 lightSpaceMatrix;
+extern GLuint shadowPreviewTexture;     // the shadow map in grayscale, for the UI
 extern bool depthPass;                  // true while drawing into a shadow map
 extern glm::mat4 depthPassMatrix;       // that shadow map's light space matrix (culling)
 extern bool spotShadowPass;             // true while drawing a floodlight's shadow map
@@ -122,8 +120,8 @@ extern GLuint spotShadowFBO, spotShadowTexture;
 extern glm::mat4 spotLightSpaceMatrices[4];   // max 4 spot lights, see basic.frag
 
 void initShadowMap();
-void computeLightSpaceMatrices(bool farToo = true);   // the orthographic projection of each cascade (farToo: the last one too)
-void renderShadowMap();       // pass 1: the scene from the sun / moon, depth only, once per cascade
+void computeLightSpaceMatrix();   // the orthographic projection from the sun / moon, around the camera
+void renderShadowMap();       // pass 1: the scene from the sun / moon, depth only
 void renderSpotShadowMaps();  // pass 1b: the scene from each floodlight (at night)
 void bindShadowMaps();        // the shadow maps and their matrices, for the main shader
-void renderShadowPreview();   // the cascades into shadowPreviewTexture (only while the preview is shown)
+void renderShadowPreview();   // the shadow map into shadowPreviewTexture (only while the preview is shown)

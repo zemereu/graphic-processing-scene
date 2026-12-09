@@ -128,11 +128,10 @@ static void setGrassUniforms(gps::Shader& shader, int grid, float spacing) {
     shader.setInt("numPointLights", nightMode ? (GLint)lamps.size() : 0);
     shader.setVec3s("pointLightPos", (int)lamps.size(), &lamps[0]);
     shader.setVec3("pointLightColor", LAMP_COLOR);
-    // the shadows: the cascades are already bound by the main pass (bindShadowMaps), same uniforms
+    // the shadows: the shadow map is already bound by the main pass (bindShadowMaps), same uniforms
     shader.setInt("shadowsEnabled", shadowsEnabled);
     shader.setInt("shadowMap", SHADOW_MAP_TEXTURE_UNIT);
-    shader.setMat4s("lightSpaceMatrices", SHADOW_CASCADES, &lightSpaceMatrices[0]);
-    shader.setFloats("cascadeSplits", SHADOW_CASCADES + 1, CASCADE_SPLITS);
+    shader.setMat4("lightSpaceMatrix", lightSpaceMatrix);
     glActiveTexture(GL_TEXTURE0 + GRASS_MAP_TEXTURE_UNIT);
     glBindTexture(GL_TEXTURE_2D, grassMapTexture);
     shader.setInt("grassMap", GRASS_MAP_TEXTURE_UNIT);

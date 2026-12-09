@@ -8,11 +8,10 @@ uniform vec3 ambientColor;
 uniform int numPointLights;
 uniform vec3 pointLightPos[16];
 uniform vec3 pointLightColor;
-// shadows: the cascades of the main pass (same as basic.frag), one sample is enough for a blade of grass
+// shadows: the shadow map of the main pass (same as basic.frag), one sample is enough for a blade of grass
 uniform bool shadowsEnabled;
-uniform sampler2DArray shadowMap;
-uniform mat4 lightSpaceMatrices[3];
-uniform float cascadeSplits[4];
+uniform sampler2D shadowMap;
+uniform mat4 lightSpaceMatrix;
 
 #include "fog.glsl"
 #include "sky.glsl"
@@ -20,12 +19,11 @@ uniform float cascadeSplits[4];
 float shadowAt(vec3 p)
 {
     if (!shadowsEnabled) return 0.0f;
-    float d = -(view * vec4(p, 1.0f)).z;
-    if (d >= cascadeSplits[3]) return 0.0f;
-    int i = d < cascadeSplits[1] ? 0 : (d < cascadeSplits[2] ? 1 : 2);
-    vec3 c = (lightSpaceMatrices[i] * vec4(p, 1.0f)).xyz * 0.5f + 0.5f;
+    vec3 c = (lightSpaceMatrix * vec4(p, 1.0f)).xyz * 0.5f + 0.5f;
     if (c.z > 1.0f) return 0.0f;
-    return c.z - 0.0005f > texture(shadowMap, vec3(c.xy, float(i))).r ? 1.0f : 0.0f;
+    float edge = max(abs(c.x - 0.5f), abs(c.y - 0.5f)) * 2.0f;
+    float shadow = c.z - 0.0005f > texture(shadowMap, c.xy).r ? 1.0f : 0.0f;
+    return shadow * (1.0f - smoothstep(0.8f, 1.0f, edge));
 }
 
 // the light reaching a blade / a tuft with this normal at p (world space)

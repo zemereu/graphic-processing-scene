@@ -7,18 +7,8 @@ out vec4 fColor;
 // the result when writing
 uniform sampler2D screenTexture;
 uniform sampler2D bloomTexture;     // the blurred bright parts of the scene
-uniform sampler2D godRaysTexture;   // light shafts from the sun
-uniform sampler2D ssaoTexture;      // ambient occlusion: 1 = open, 0 = occluded
 uniform float bloomStrength;        // 0 = off
-uniform float godRaysStrength;
-uniform float ssaoStrength;
-uniform float exposure;            // fixed exposure
-uniform sampler2D lightBeamsTexture;   // light scattered in the air (floodlights, lamps)
-uniform float lightBeamsStrength;
-uniform bool autoExposure;
-uniform sampler2D adaptedTexture;  // 1x1: the adapted average log luminance
-uniform float exposureKey;         // the average luminance the image is brought to
-uniform vec2 exposureLimits;
+uniform float exposure;            // brighter at night (PostProcess: follows the time of day)
 uniform float fade;                // the tours' fades: 0 = the image, 1 = black
 uniform float gloom;               // the "Russian winter" filter: 0 = off, 1 = full
 uniform float grainSeed;           // changes every frame: the film grain moves
@@ -48,17 +38,8 @@ vec3 acesFilm(vec3 x)
 
 void main()
 {
-    float ao = mix(1.0f, texture(ssaoTexture, texCoords).r, ssaoStrength);
-    vec3 hdr = texture(screenTexture, texCoords).rgb * ao
-             + bloomStrength * texture(bloomTexture, texCoords).rgb
-             + godRaysStrength * texture(godRaysTexture, texCoords).rgb
-             + lightBeamsStrength * texture(lightBeamsTexture, texCoords).rgb;
-    float e = exposure;
-    if (autoExposure) {
-        float averageLuminance = exp(texelFetch(adaptedTexture, ivec2(0), 0).r);
-        e = clamp(exposureKey / averageLuminance, exposureLimits.x, exposureLimits.y);
-    }
-    vec3 color = acesFilm(hdr * e);
+    vec3 hdr = texture(screenTexture, texCoords).rgb + bloomStrength * texture(bloomTexture, texCoords).rgb;
+    vec3 color = acesFilm(hdr * exposure);
     if (gloom > 0.0f) {   // graded on the display colors (the framebuffer encodes to sRGB after)
         vec3 display = pow(color, vec3(1.0f / 2.2f));
         color = pow(mix(display, gloomGrade(display), gloom), vec3(2.2f));

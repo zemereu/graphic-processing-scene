@@ -11,7 +11,7 @@
 //   Sound        the ambient sounds and the tour music
 //   Renderer     view modes, antialiasing framebuffer, culling, level of detail, the draw list, the passes,
 //                the water reflections
-//   PostProcess  SSAO, god rays, light beams, bloom, auto exposure, tone mapping
+//   PostProcess  bloom, exposure, tone mapping
 //   Controls     keyboard and mouse
 //   Collision    the camera's collisions with the buildings and the ground
 //   Tour         the two camera tours

@@ -34,9 +34,6 @@ float drawDistanceScale = 1.0f;
 void applyGraphicsQuality() {
     bool high = graphicsQuality == QUALITY_HIGH, low = graphicsQuality == QUALITY_LOW;
     bool msaa = !low;
-    ssaoEnabled = high;                 // ambient occlusion: the most expensive pass
-    lightBeamsEnabled = high;           // the beams of the lamps in the fog (ray marching)
-    godRaysEnabled = !low;
     bloomEnabled = !low;
     reflectionsEnabled = !low;          // the water: the scene drawn a second time
     flowersEnabled = !low;
@@ -50,7 +47,6 @@ void applyGraphicsQuality() {
 }
 GLuint msaaFBO = 0, msaaColorRBO = 0, msaaDepthRBO = 0;   // multisampled color + depth
 GLuint resolveFBO = 0, resolveTexture = 0;                // single-sampled result, read by the screen pass
-GLuint resolveDepthTexture = 0;                           // its depth (post-processing)
 int sceneWidth = 0, sceneHeight = 0;
 gps::Shader screenShader;
 GLuint screenVAO = 0;                                      // empty: the fullscreen triangle comes from gl_VertexID
@@ -101,8 +97,6 @@ void deleteSceneFramebuffers() {
     if (msaaDepthRBO) glDeleteRenderbuffers(1, &msaaDepthRBO);
     msaaFBO = msaaColorRBO = msaaDepthRBO = 0;
     deleteTarget(resolveFBO, resolveTexture);
-    if (resolveDepthTexture) glDeleteTextures(1, &resolveDepthTexture);
-    resolveDepthTexture = 0;
     deletePostProcessBuffers();
     deleteReflectionBuffers();
 }
@@ -136,22 +130,6 @@ void createSceneFramebuffers(int width, int height) {
     }
 
     createTarget(resolveFBO, resolveTexture, width, height, GL_RGBA16F);
-
-    // the depth is resolved too (copied from the first sample): the post-processing reads it
-    glGenTextures(1, &resolveDepthTexture);
-    glBindTexture(GL_TEXTURE_2D, resolveDepthTexture);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, width, height, 0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glBindTexture(GL_TEXTURE_2D, 0);
-
-    glBindFramebuffer(GL_FRAMEBUFFER, resolveFBO);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, resolveDepthTexture, 0);
-    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-        std::cerr << "The resolve framebuffer is incomplete" << std::endl;
-    }
 
     createPostProcessBuffers(width, height);
     createReflectionBuffers(width, height);
@@ -579,12 +557,11 @@ void renderFrame() {
     renderBirds();
     renderSmoke();    // blended: after everything opaque
     renderRain();
-    // 2. resolve: average the samples of each pixel into the texture (and copy the depth)
+    // 2. resolve: average the samples of each pixel into the texture
     glBindFramebuffer(GL_READ_FRAMEBUFFER, msaaFBO);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, resolveFBO);
     glBlitFramebuffer(0, 0, sceneWidth, sceneHeight, 0, 0, sceneWidth, sceneHeight, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-    glBlitFramebuffer(0, 0, sceneWidth, sceneHeight, 0, 0, sceneWidth, sceneHeight, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
-    // 3. post-processing: ambient occlusion, god rays, bloom
+    // 3. post-processing: the bloom
     renderPostProcess();
     // 4. the image to the window (tone mapped); the UI is drawn on top after this
     glBindFramebuffer(GL_FRAMEBUFFER, 0);

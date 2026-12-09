@@ -213,11 +213,11 @@ bool shadowsEnabled = true;
 bool showShadowMap = false;
 GLuint depthMapFBO = 0, depthMapTexture = 0;
 gps::Shader depthMapShader;
-glm::mat4 lightSpaceMatrices[SHADOW_CASCADES];
-float cascadeTexel[SHADOW_CASCADES];               // meters covered by one texel of each cascade
-float cascadeDepthRange[SHADOW_CASCADES];          // meters between the near and far planes of each cascade
+glm::mat4 lightSpaceMatrix(1.0f);
+float shadowTexel = 0.0f;           // meters covered by one texel of the shadow map
+float shadowDepthRange = 1.0f;      // meters between its near and far planes
 gps::Shader shadowPreviewShader;
-GLuint shadowPreviewFBO[SHADOW_CASCADES] = { 0 }, shadowPreviewTexture[SHADOW_CASCADES] = { 0 };
+GLuint shadowPreviewFBO = 0, shadowPreviewTexture = 0;
 const int SHADOW_PREVIEW_SIZE = 256;
 bool depthPass = false;                  // true while drawing into a shadow map
 glm::mat4 depthPassMatrix;
@@ -226,24 +226,24 @@ GLuint spotShadowFBO = 0, spotShadowTexture = 0;
 glm::mat4 spotLightSpaceMatrices[4];
 
 void initShadowMap() {
-    // depth textures: what the light "sees" (distance to the closest surface for each texel), one layer per cascade
+    // depth texture: what the light "sees" (distance to the closest surface for each texel)
     glGenTextures(1, &depthMapTexture);
-    glBindTexture(GL_TEXTURE_2D_ARRAY, depthMapTexture);
-    glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_DEPTH_COMPONENT24, SHADOW_MAP_SIZE, SHADOW_MAP_SIZE, SHADOW_CASCADES, 0,
+    glBindTexture(GL_TEXTURE_2D, depthMapTexture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, SHADOW_MAP_SIZE, SHADOW_MAP_SIZE, 0,
                  GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
-    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     // outside the shadow map: depth 1 = nothing in front = lit
-    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
-    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
     float border[] = { 1.0f, 1.0f, 1.0f, 1.0f };
-    glTexParameterfv(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_BORDER_COLOR, border);
-    glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+    glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, border);
+    glBindTexture(GL_TEXTURE_2D, 0);
 
-    // framebuffer with only a depth attachment (one layer of the array at a time), no color
+    // framebuffer with only a depth attachment, no color
     glGenFramebuffers(1, &depthMapFBO);
     glBindFramebuffer(GL_FRAMEBUFFER, depthMapFBO);
-    glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, depthMapTexture, 0, 0);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, depthMapTexture, 0);
     glDrawBuffer(GL_NONE);
     glReadBuffer(GL_NONE);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
@@ -272,73 +272,50 @@ void initShadowMap() {
     }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
-    // preview of the cascades for the UI: small grayscale images
+    // preview of the shadow map for the UI: a small grayscale image
     shadowPreviewShader.loadShader("shaders/screen.vert", "shaders/shadow_preview.frag");
-    for (int i = 0; i < SHADOW_CASCADES; i++) {
-        createTarget(shadowPreviewFBO[i], shadowPreviewTexture[i], SHADOW_PREVIEW_SIZE, SHADOW_PREVIEW_SIZE, GL_RGBA8);
-    }
+    createTarget(shadowPreviewFBO, shadowPreviewTexture, SHADOW_PREVIEW_SIZE, SHADOW_PREVIEW_SIZE, GL_RGBA8);
 }
 
-// each cascade: the slice of the camera's view between two split distances is wrapped in a sphere, and the light's
-// orthographic projection covers that sphere. A sphere looks the same from every direction, so the size of the
-// projection doesn't change when the camera turns; with its center snapped to whole texels the shadow edges stay
-// still (no shimmering) while the camera moves.
-void computeLightSpaceMatrices(bool farToo) {
+// the light's orthographic projection (Lab 9: lookAt from the light + ortho), over a square of the town centered a
+// little ahead of the camera (where it looks); the center is snapped to whole texels of the shadow map, so the shadow
+// edges stay still while the camera moves (no shimmering)
+void computeLightSpaceMatrix() {
     glm::vec3 toLight = glm::normalize(lightDir);
     glm::vec3 up = fabs(toLight.y) > 0.99f ? glm::vec3(1.0f, 0.0f, 0.0f) : glm::vec3(0.0f, 1.0f, 0.0f);
     glm::mat4 lightView = glm::lookAt(toLight, glm::vec3(0.0f), up);
-    float aspect = (float)sceneWidth / (float)glm::max(sceneHeight, 1);
 
-    for (int i = 0; i < SHADOW_CASCADES; i++) {
-        if (i == SHADOW_CASCADES - 1 && !farToo) continue;   // kept as it was: its shadow map wasn't drawn again
-        // the 8 corners of the slice (world space): the camera's frustum between the two split distances
-        glm::mat4 slice = glm::perspective(glm::radians(FIELD_OF_VIEW), aspect, CASCADE_SPLITS[i], CASCADE_SPLITS[i + 1]);
-        glm::mat4 toWorld = glm::inverse(slice * view);
-        glm::vec3 corners[8];
-        glm::vec3 center(0.0f);
-        for (int c = 0; c < 8; c++) {
-            glm::vec4 p = toWorld * glm::vec4((c & 1) ? 1.0f : -1.0f, (c & 2) ? 1.0f : -1.0f, (c & 4) ? 1.0f : -1.0f, 1.0f);
-            corners[c] = glm::vec3(p) / p.w;
-            center += corners[c] / 8.0f;
-        }
-        float radius = 0.0f;
-        for (int c = 0; c < 8; c++) radius = glm::max(radius, glm::distance(center, corners[c]));
-        radius = ceil(radius);
+    glm::vec3 front = myCamera.getFrontDirection();
+    glm::vec3 ahead = glm::length(glm::vec2(front.x, front.z)) > 0.01f
+        ? glm::normalize(glm::vec3(front.x, 0.0f, front.z)) : glm::vec3(0.0f);
+    glm::vec3 center = cameraPosition() + ahead * (0.5f * SHADOW_HALF_SIZE);
 
-        glm::vec3 c = glm::vec3(lightView * glm::vec4(center, 1.0f));
-        float texel = 2.0f * radius / SHADOW_MAP_SIZE;
-        c.x = floor(c.x / texel) * texel;
-        c.y = floor(c.y / texel) * texel;
-        // the light looks down -z: near = the side towards the light (extended for the casters outside the sphere)
-        glm::mat4 projection = glm::ortho(c.x - radius, c.x + radius, c.y - radius, c.y + radius,
-                                          -(c.z + radius) - SHADOW_CASTER_RANGE, -(c.z - radius));
-        lightSpaceMatrices[i] = projection * lightView;
-        cascadeTexel[i] = texel;
-        cascadeDepthRange[i] = 2.0f * radius + SHADOW_CASTER_RANGE;
-    }
+    float radius = SHADOW_HALF_SIZE;
+    glm::vec3 c = glm::vec3(lightView * glm::vec4(center, 1.0f));
+    float texel = 2.0f * radius / SHADOW_MAP_SIZE;
+    c.x = floor(c.x / texel) * texel;
+    c.y = floor(c.y / texel) * texel;
+    // the light looks down -z: near = the side towards the light (extended for the casters outside the box)
+    glm::mat4 projection = glm::ortho(c.x - radius, c.x + radius, c.y - radius, c.y + radius,
+                                      -(c.z + radius) - SHADOW_CASTER_RANGE, -(c.z - radius));
+    lightSpaceMatrix = projection * lightView;
+    shadowTexel = texel;
+    shadowDepthRange = 2.0f * radius + SHADOW_CASTER_RANGE;
 }
 
-// pass 1: the scene from the sun / moon, depth only, once per cascade
+// pass 1: the scene from the sun / moon, depth only
 void renderShadowMap() {
     if (!shadowsEnabled) return;
-    // the farthest cascade: drawn again only every other frame (its texels are big, a frame late can't be seen);
-    // its matrix is then kept too, so that its shadow map and its matrix always go together
-    static unsigned int frame = 0;
-    bool farToo = frame++ % 2 == 0;
-    computeLightSpaceMatrices(farToo);
+    computeLightSpaceMatrix();
     depthMapShader.useShaderProgram();
     glBindFramebuffer(GL_FRAMEBUFFER, depthMapFBO);
     glViewport(0, 0, SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);  // wireframe/points don't apply to the shadows
+    glClear(GL_DEPTH_BUFFER_BIT);
+    depthMapShader.setMat4("lightSpaceTrMatrix", lightSpaceMatrix);
+    depthPassMatrix = lightSpaceMatrix;   // culling: only what is in the shadow map's box
     depthPass = true;
-    for (int i = 0; i < SHADOW_CASCADES; i++) {
-        if (i == SHADOW_CASCADES - 1 && !farToo) continue;
-        glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, depthMapTexture, 0, i);
-        glClear(GL_DEPTH_BUFFER_BIT);
-        depthMapShader.setMat4("lightSpaceTrMatrix", lightSpaceMatrices[i]);
-        depthPassMatrix = lightSpaceMatrices[i];   // culling: only what is in this cascade
-        renderSceneObjects();
-    }
+    renderSceneObjects();
     depthPass = false;
     applyViewMode();
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -376,16 +353,15 @@ void renderSpotShadowMaps() {
     glViewport(0, 0, sceneWidth, sceneHeight);
 }
 
-// the shadow maps (sun / moon cascades and floodlights) for the main shader
+// the shadow maps (sun / moon and floodlights) for the main shader
 void bindShadowMaps() {
     myBasicShader.useShaderProgram();
-    myBasicShader.setMat4s("lightSpaceMatrices", SHADOW_CASCADES, &lightSpaceMatrices[0]);
-    myBasicShader.setFloats("cascadeSplits", SHADOW_CASCADES + 1, CASCADE_SPLITS);
-    myBasicShader.setFloats("cascadeTexel", SHADOW_CASCADES, cascadeTexel);
-    myBasicShader.setFloats("cascadeDepthRange", SHADOW_CASCADES, cascadeDepthRange);
+    myBasicShader.setMat4("lightSpaceMatrix", lightSpaceMatrix);
+    myBasicShader.setFloat("shadowTexel", shadowTexel);
+    myBasicShader.setFloat("shadowDepthRange", shadowDepthRange);
     myBasicShader.setInt("shadowsEnabled", shadowsEnabled);
     glActiveTexture(GL_TEXTURE0 + SHADOW_MAP_TEXTURE_UNIT);
-    glBindTexture(GL_TEXTURE_2D_ARRAY, depthMapTexture);
+    glBindTexture(GL_TEXTURE_2D, depthMapTexture);
     myBasicShader.setInt("shadowMap", SHADOW_MAP_TEXTURE_UNIT);
 
     int spotShadows = (shadowsEnabled && floodlightsOn) ? (int)glm::min(SPOT_LIGHTS.size(), (size_t)4) : 0;
@@ -398,24 +374,21 @@ void bindShadowMaps() {
     glActiveTexture(GL_TEXTURE0);
 }
 
-// the cascades as small grayscale images for the UI (dark = close to the light)
+// the shadow map as a small grayscale image for the UI (dark = close to the light)
 void renderShadowPreview() {
     if (!showShadowMap || !shadowsEnabled) return;
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
     glDisable(GL_DEPTH_TEST);
     shadowPreviewShader.useShaderProgram();
-    shadowPreviewShader.setInt("shadowMaps", 0);
+    shadowPreviewShader.setInt("shadowMap", 0);
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D_ARRAY, depthMapTexture);
+    glBindTexture(GL_TEXTURE_2D, depthMapTexture);
     glViewport(0, 0, SHADOW_PREVIEW_SIZE, SHADOW_PREVIEW_SIZE);
     glBindVertexArray(screenVAO);
-    for (int i = 0; i < SHADOW_CASCADES; i++) {
-        glBindFramebuffer(GL_FRAMEBUFFER, shadowPreviewFBO[i]);
-        shadowPreviewShader.setInt("layer", i);
-        glDrawArrays(GL_TRIANGLES, 0, 3);
-    }
+    glBindFramebuffer(GL_FRAMEBUFFER, shadowPreviewFBO);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
     glBindVertexArray(0);
-    glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+    glBindTexture(GL_TEXTURE_2D, 0);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(0, 0, sceneWidth, sceneHeight);
     glEnable(GL_DEPTH_TEST);

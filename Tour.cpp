@@ -1,7 +1,6 @@
 #include "Tour.hpp"
 #include "Controls.hpp"
 #include "Sound.hpp"
-#include "PostProcess.hpp"
 
 #include <cmath>
 
@@ -79,7 +78,6 @@ bool tourActive = false;
 bool shotsTour = false;               // the landmarks tour (still shots), not the flight
 float tourTime = 0.0f;
 float screenFade = 0.0f;              // 0: the image as it is, 1: black (PostProcess: renderScreenQuad)
-static int currentShot = -1;
 
 // Catmull-Rom spline: passes through p1 (t = 0) and p2 (t = 1), p0 and p3 shape the curve
 glm::vec3 catmullRom(const glm::vec3& p0, const glm::vec3& p1, const glm::vec3& p2, const glm::vec3& p3, float t) {
@@ -105,8 +103,6 @@ void startTour(bool shots) {
     tourActive = true;
     shotsTour = shots;
     tourTime = 0.0f;
-    currentShot = -1;
-    exposureSnap = true;
     startTourMusic();
 }
 
@@ -126,10 +122,6 @@ void updateShots() {
     if (i >= (int)SHOTS.size()) {
         stopTour();
         return;
-    }
-    if (i != currentShot) {       // a cut: the exposure starts again from this view, not from the last one
-        currentShot = i;
-        exposureSnap = true;
     }
     float local = tourTime - i * SHOT_DURATION;
     float u = local / SHOT_DURATION;

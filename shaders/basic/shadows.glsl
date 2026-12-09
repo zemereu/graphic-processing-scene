@@ -1,60 +1,46 @@
-// basic.frag: the shadows. Of the sun / moon: cascaded shadow maps (Lighting.hpp), one layer per cascade, orthographic;
+// basic.frag: the shadows. Of the sun / moon: one shadow map (Lighting.hpp), orthographic, around the camera;
 // of the floodlights: one layer per spot light, perspective. Both: PCF over 3x3 texels for soft edges.
 // Uses the fragment's worldPos, fPosEye and normalEye (basic.frag).
 
-// shadows of the directional light: cascaded shadow maps (Lighting.hpp), one layer per cascade
-uniform sampler2DArray shadowMap;
+// shadow of the directional light (Lab 9)
+uniform sampler2D shadowMap;
 uniform bool shadowsEnabled;
-uniform mat4 lightSpaceMatrices[3];
-uniform float cascadeSplits[4];       // where each cascade starts / ends (meters from the camera)
-uniform float cascadeTexel[3];        // meters covered by one texel of each cascade
-uniform float cascadeDepthRange[3];   // meters between each cascade's near and far planes
+uniform mat4 lightSpaceMatrix;
+uniform float shadowTexel;        // meters covered by one texel of the shadow map
+uniform float shadowDepthRange;   // meters between its near and far planes
 // shadows of the floodlights: one layer per spot light, perspective projections
 uniform sampler2DArray spotShadowMaps;
 uniform mat4 spotLightSpace[MAX_SPOT_LIGHTS];
 uniform int numSpotShadows;          // 0 = no floodlight shadows
 uniform vec2 spotShadowNearFar;      // near / far planes of their projections (meters)
 
-// shadow mapping: is something closer to the light than this fragment, in cascade i?
-float cascadeShadow(int i, float NdotL)
-{
-    // position seen from the light -> shadow map coordinates in [0, 1] (orthographic: no division needed)
-    vec3 p = (lightSpaceMatrices[i] * vec4(worldPos, 1.0f)).xyz * 0.5f + 0.5f;
-    if (p.z > 1.0f) return 0.0f;
-
-    // bias against "shadow acne" (a surface shadowing itself): about one texel of this cascade, more on surfaces at
-    // an angle to the light; in meters, then as a fraction of the cascade's depth range
-    float bias = cascadeTexel[i] * (1.5f + 4.0f * (1.0f - NdotL)) / cascadeDepthRange[i];
-
-    // PCF: average of 3x3 neighbouring tests -> soft shadow edges instead of jagged ones
-    float shadow = 0.0f;
-    vec2 texelSize = 1.0f / vec2(textureSize(shadowMap, 0).xy);
-    for (int x = -1; x <= 1; x++) {
-        for (int y = -1; y <= 1; y++) {
-            float closestDepth = texture(shadowMap, vec3(p.xy + vec2(x, y) * texelSize, float(i))).r;
-            shadow += (p.z - bias > closestDepth) ? 1.0f : 0.0f;
-        }
-    }
-    return shadow / 9.0f;
-}
-
-// the cascade is chosen by the fragment's distance from the camera; over the last 10% of a cascade the shadow blends
-// into the next one, so the change of resolution is not visible as a line
+// shadow mapping: is something closer to the light than this fragment?
 float computeShadow(vec3 lightDirEye)
 {
     if (!shadowsEnabled) return 0.0f;
-    float d = -fPosEye.z;
-    if (d >= cascadeSplits[3]) return 0.0f;
-    int i = d < cascadeSplits[1] ? 0 : (d < cascadeSplits[2] ? 1 : 2);
+    // position seen from the light -> shadow map coordinates in [0, 1] (orthographic: no division needed)
+    vec3 p = (lightSpaceMatrix * vec4(worldPos, 1.0f)).xyz * 0.5f + 0.5f;
+    if (p.z > 1.0f) return 0.0f;   // beyond the far plane: not in the shadow map
+
+    // bias against "shadow acne" (a surface shadowing itself): about one texel, more on surfaces at an angle to the
+    // light; in meters, then as a fraction of the shadow map's depth range
     float NdotL = clamp(dot(normalEye, lightDirEye), 0.0f, 1.0f);
-    float shadow = cascadeShadow(i, NdotL);
-    float end = cascadeSplits[i + 1];
-    float blendStart = end - 0.1f * (end - cascadeSplits[i]);
-    if (d > blendStart) {
-        float next = i < 2 ? cascadeShadow(i + 1, NdotL) : 0.0f;   // after the last one: no shadow
-        shadow = mix(shadow, next, (d - blendStart) / (end - blendStart));
+    float bias = shadowTexel * (1.5f + 4.0f * (1.0f - NdotL)) / shadowDepthRange;
+
+    // PCF: average of 3x3 neighbouring tests -> soft shadow edges instead of jagged ones
+    float shadow = 0.0f;
+    vec2 texelSize = 1.0f / vec2(textureSize(shadowMap, 0));
+    for (int x = -1; x <= 1; x++) {
+        for (int y = -1; y <= 1; y++) {
+            float closestDepth = texture(shadowMap, p.xy + vec2(x, y) * texelSize).r;
+            shadow += (p.z - bias > closestDepth) ? 1.0f : 0.0f;
+        }
     }
-    return shadow;
+    shadow /= 9.0f;
+
+    // the shadow map only covers an area around the camera: the shadows fade out towards its edge
+    float edge = max(abs(p.x - 0.5f), abs(p.y - 0.5f)) * 2.0f;
+    return shadow * (1.0f - smoothstep(0.8f, 1.0f, edge));
 }
 
 // perspective depth -> distance from the light along its axis (meters)

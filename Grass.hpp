@@ -7,7 +7,7 @@
 // Farther away, up to ~200 m, the ground is covered by "tufts": two crossed quads with a picture of a tuft of grass,
 // of dandelions, of daisies and clover, or of a tall weed (models/grass/tufts.png, made by tools/grass_textures.py).
 // The flowers and the weeds also grow among the blades, near the camera.
-// The blades bend in the wind, are shadowed by the cascaded shadow maps, lit by the street lamps at night and
+// The blades bend in the wind, are shadowed by the shadow map, lit by the street lamps at night and
 // disappear under the snow.
 #pragma once
 

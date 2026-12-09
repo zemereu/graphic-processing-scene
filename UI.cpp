@@ -132,17 +132,10 @@ static void uiEffects() {
     ImGui::SeparatorText("Effects");
     ImGui::Checkbox("Shadows", &shadowsEnabled);
     ImGui::SameLine();
-    ImGui::Checkbox("Shadow cascades", &showShadowMap);
-    ImGui::SameLine();
-    ImGui::Checkbox("SSAO", &ssaoEnabled);
+    ImGui::Checkbox("Show shadow map", &showShadowMap);
     ImGui::Checkbox("Bloom", &bloomEnabled);
     ImGui::SameLine();
-    ImGui::Checkbox("God rays", &godRaysEnabled);
-    ImGui::SameLine();
-    ImGui::Checkbox("Light beams", &lightBeamsEnabled);
     ImGui::Checkbox("Water reflections", &reflectionsEnabled);
-    ImGui::SameLine();
-    ImGui::Checkbox("Auto exposure", &autoExposureEnabled);
     if (ImGui::Checkbox("Antialiasing (MSAA 4x)", &antialiasingEnabled)) {
         createSceneFramebuffers(sceneWidth, sceneHeight);
     }
@@ -197,22 +190,16 @@ static void uiKeyMap() {
     }
 }
 
-// the shadow cascades: the scene seen from the sun / moon (dark = close to the light), near to far
-static void uiShadowCascades() {
+// the shadow map: the scene seen from the sun / moon (dark = close to the light), around the camera
+static void uiShadowMap() {
     ImGuiIO& io = ImGui::GetIO();
-    const float size = 180.0f;
+    const float size = 300.0f;
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 10.0f, io.DisplaySize.y - 10.0f), ImGuiCond_Always,
         ImVec2(1.0f, 1.0f));
-    ImGui::Begin("Shadow cascades (view from the light)", &showShadowMap,
+    ImGui::Begin("Shadow map (view from the light)", &showShadowMap,
         ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
-    for (int i = 0; i < SHADOW_CASCADES; i++) {
-        if (i > 0) ImGui::SameLine();
-        ImGui::BeginGroup();
-        ImGui::Text("%.0f - %.0f m", CASCADE_SPLITS[i], CASCADE_SPLITS[i + 1]);
-        // flipped vertically: OpenGL textures start at the bottom, ImGui at the top
-        ImGui::Image((ImTextureID)shadowPreviewTexture[i], ImVec2(size, size), ImVec2(0.0f, 1.0f), ImVec2(1.0f, 0.0f));
-        ImGui::EndGroup();
-    }
+    // flipped vertically: OpenGL textures start at the bottom, ImGui at the top
+    ImGui::Image((ImTextureID)shadowPreviewTexture, ImVec2(size, size), ImVec2(0.0f, 1.0f), ImVec2(1.0f, 0.0f));
     ImGui::End();
 }
 
@@ -242,7 +229,7 @@ void renderUI() {
         uiKeyMap();
         ImGui::TextDisabled(cursorFree ? "Press M to control the camera" : "Press M to use the buttons");
         ImGui::End();
-        if (showShadowMap && shadowsEnabled) uiShadowCascades();
+        if (showShadowMap && shadowsEnabled) uiShadowMap();
     }
 
     ImGui::Render();
