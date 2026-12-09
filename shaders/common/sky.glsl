@@ -21,8 +21,9 @@ vec3 rotateY(vec3 d, float angle)
 vec3 skyColor(vec3 dir, float lod)
 {
     vec3 day = textureLod(daySky, rotateY(dir, daySkyAngle), lod).rgb;
-    // the photo stops at white, the real sun is far brighter: an HDR sun disk + halo where the sun really is, so it
-    // (and its reflection in the water) glows through the bloom; gone once it sets; not in the blurred haze
+    // the sun of the photo is painted out (it stays on the horizon, the real one climbs): an HDR sun disk + halo where
+    // the sun really is, so it (and its reflection in the water) glows through the bloom; gone once it sets; not in
+    // the blurred haze
     if (lod < 0.5f) {
         float s = max(dot(dir, sunDirection), 0.0f);
         float visible = smoothstep(-0.02f, 0.02f, sunDirection.y);
