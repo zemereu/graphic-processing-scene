@@ -4,6 +4,7 @@
 #include "Scene.hpp"
 #include "Traffic.hpp"
 #include "Birds.hpp"
+#define NOMINMAX   // windows.h (seen through miniaudio by IntelliSense) must not define min / max
 #include "miniaudio.h"
 
 #include <random>
