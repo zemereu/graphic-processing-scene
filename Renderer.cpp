@@ -13,34 +13,26 @@
 #include <cfloat>
 #include <map>
 
-// ==============================================================================================================
-// Renderer
-// ==============================================================================================================
-
-// view modes
 int viewMode = VIEW_SOLID;
 bool flatShading = false;
 
-// antialiasing: the scene is drawn into a multisampled framebuffer of our own, resolved into a texture
-// and copied to the screen. The window's own framebuffer stays single-sampled (MSAA on it got corrupted
-// on maximize with the NVIDIA driver); our framebuffer is recreated, under our control, on every resize.
 const int MSAA_SAMPLES = 4;
 bool antialiasingEnabled = true;
 
 int graphicsQuality = QUALITY_HIGH;
 float drawDistanceScale = 1.0f;
 
-// what each preset changes; shadows, fog, weather... stay as the user set them
+// what each preset changes
 void applyGraphicsQuality() {
     bool high = graphicsQuality == QUALITY_HIGH, low = graphicsQuality == QUALITY_LOW;
     bool msaa = !low;
-    ssaoEnabled = high;                 // ambient occlusion: the most expensive pass
-    lightBeamsEnabled = high;           // the beams of the lamps in the fog (ray marching)
+    ssaoEnabled = high;
+    lightBeamsEnabled = high;
     godRaysEnabled = !low;
     bloomEnabled = !low;
-    reflectionsEnabled = !low;          // the water: the scene drawn a second time
+    reflectionsEnabled = !low;
     flowersEnabled = !low;
-    grassGrid = high ? 512 : (low ? 256 : 384);    // the grass around the camera: 51 / 38 / 26 m
+    grassGrid = high ? 512 : (low ? 256 : 384);
     tuftGrid = high ? 400 : (low ? 200 : 300);
     drawDistanceScale = high ? 1.0f : (low ? 0.5f : 0.75f);
     if (msaa != antialiasingEnabled) {
@@ -48,23 +40,24 @@ void applyGraphicsQuality() {
         createSceneFramebuffers(sceneWidth, sceneHeight);
     }
 }
-GLuint msaaFBO = 0, msaaColorRBO = 0, msaaDepthRBO = 0;   // multisampled color + depth
-GLuint resolveFBO = 0, resolveTexture = 0;                // single-sampled result, read by the screen pass
-GLuint resolveDepthTexture = 0;                           // its depth (post-processing)
+// antialiasing: the scene is drawn into our own multisampled framebuffer, then resolved into a texture
+GLuint msaaFBO = 0, msaaColorRBO = 0, msaaDepthRBO = 0;
+GLuint resolveFBO = 0, resolveTexture = 0;
+GLuint resolveDepthTexture = 0;
 int sceneWidth = 0, sceneHeight = 0;
 gps::Shader screenShader;
-GLuint screenVAO = 0;                                      // empty: the fullscreen triangle comes from gl_VertexID
+GLuint screenVAO = 0;
 
 void initOpenGLState() {
     glClearColor(0.7f, 0.7f, 0.7f, 1.0f);
     glViewport(0, 0, myWindow.getWindowDimensions().width, myWindow.getWindowDimensions().height);
     glEnable(GL_FRAMEBUFFER_SRGB);
-    glEnable(GL_DEPTH_TEST); // enable depth-testing
-    glDepthFunc(GL_LESS); // depth-testing interprets a smaller value as "closer"
-    glEnable(GL_CULL_FACE); // cull face
-    glCullFace(GL_BACK); // cull back face
-    glFrontFace(GL_CCW); // GL_CCW for counter clock-wise
-    glPointSize(2.0f); // vertex size in point (polygonal) mode
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LESS);
+    glEnable(GL_CULL_FACE);
+    glCullFace(GL_BACK);
+    glFrontFace(GL_CCW);
+    glPointSize(2.0f);
 }
 
 void initShaders() {
@@ -107,7 +100,7 @@ void deleteSceneFramebuffers() {
     deleteReflectionBuffers();
 }
 
-// (re)creates the framebuffers at the window size; samples = 0 means no antialiasing
+// (re)creates the framebuffers at the window size
 void createSceneFramebuffers(int width, int height) {
     deleteSceneFramebuffers();
     sceneWidth = width;
@@ -117,8 +110,6 @@ void createSceneFramebuffers(int width, int height) {
     glGetIntegerv(GL_MAX_SAMPLES, &maxSamples);
     int samples = antialiasingEnabled ? glm::min(MSAA_SAMPLES, (int)maxSamples) : 0;
 
-    // RGBA16F: the scene stays in linear colors (no banding in the dark night scenes);
-    // the conversion to sRGB happens once, when the result is copied to the screen
     glGenRenderbuffers(1, &msaaColorRBO);
     glBindRenderbuffer(GL_RENDERBUFFER, msaaColorRBO);
     glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_RGBA16F, width, height);
@@ -137,7 +128,6 @@ void createSceneFramebuffers(int width, int height) {
 
     createTarget(resolveFBO, resolveTexture, width, height, GL_RGBA16F);
 
-    // the depth is resolved too (copied from the first sample): the post-processing reads it
     glGenTextures(1, &resolveDepthTexture);
     glBindTexture(GL_TEXTURE_2D, resolveDepthTexture);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, width, height, 0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
@@ -159,8 +149,6 @@ void createSceneFramebuffers(int width, int height) {
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
-// draws a model with its own model matrix; normalMatrix is computed per object
-// frustum culling: the box of the whole model (model space), computed once per model
 std::map<const gps::Model3D*, gps::BoundingBox> modelBoxes;
 
 const gps::BoundingBox& modelBox(gps::Model3D& object) {
@@ -174,10 +162,9 @@ const gps::BoundingBox& modelBox(gps::Model3D& object) {
     return modelBoxes[&object] = box;
 }
 
-// Cohen-Sutherland region code (course 05 - Clipping), in 3D: 6 bits, one for each plane of the view volume.
-// In clip space a point is inside when -w <= x, y, z <= w.
 enum : unsigned { OUT_LEFT = 1, OUT_RIGHT = 2, OUT_BOTTOM = 4, OUT_TOP = 8, OUT_NEAR = 16, OUT_FAR = 32 };
 
+// Cohen-Sutherland region code (course 05), in 3D: one bit per plane of the view volume
 unsigned outCode(const glm::vec4& c) {
     unsigned code = 0;
     if (c.x < -c.w) code |= OUT_LEFT;
@@ -189,14 +176,13 @@ unsigned outCode(const glm::vec4& c) {
     return code;
 }
 
-// frustum culling with "trivial reject": if all 8 corners of the box have a bit in common (AND != 0),
-// the whole box is beyond the same plane, so the object is surely not visible and is not drawn at all
+// frustum culling with "trivial reject"
 bool boxVisible(const gps::BoundingBox& box, const glm::mat4& clipMatrix) {
     unsigned common = OUT_LEFT | OUT_RIGHT | OUT_BOTTOM | OUT_TOP | OUT_NEAR | OUT_FAR;
     for (int i = 0; i < 8; i++) {
         glm::vec3 p((i & 1) ? box.max.x : box.min.x, (i & 2) ? box.max.y : box.min.y, (i & 4) ? box.max.z : box.min.z);
         common &= outCode(clipMatrix * glm::vec4(p, 1.0f));
-        if (common == 0) return true;   // no common plane: (possibly) visible
+        if (common == 0) return true;   // no plane in common: (possibly) visible
     }
     return false;
 }
@@ -213,13 +199,11 @@ float boxDistance(const gps::BoundingBox& box, const glm::mat4& objectModel, con
     return glm::distance(cameraPos, glm::clamp(cameraPos, lo, hi));
 }
 
-// wind in the trees (windSway() in basic.vert / shadow.vert): only the near trees sway
-const float TREE_LEAN = 0.004f;   // how far the top of a tree leans: this fraction of its height per m/s of wind
+// wind in the trees (windSway() in basic.vert / shadow.vert)
+const float TREE_LEAN = 0.004f;
 
-// the time of this frame (set once at its start): the same for every object, so it is sent only once per program
 float frameTime = 0.0f;
 
-// a uniform sent only when its value differs from the last one sent to that program (most objects: the same)
 static std::unordered_map<unsigned long long, glm::vec4> sentUniforms;
 static bool changed(GLuint program, GLint loc, const glm::vec4& v) {
     if (loc < 0) return false;
@@ -240,7 +224,6 @@ static void uniform3f(GLuint program, GLint loc, const glm::vec3& v) {
 
 void setWindSway(gps::Shader& shader, gps::Model3D& object, const glm::mat4& objectModel) {
     GLuint program = shader.shaderProgram;
-    // a flag: the vertex shader bends its cloth (flagCloth), 0 = not a flag
     bool flag = &object >= &flagModels[0] && &object < &flagModels[0] + FLAG_KINDS;
     uniform1f(program, gps::Shader::location(program, "flagWave"), flag ? windSpeed + 0.3f : 0.0f);
     if (flag) {
@@ -251,39 +234,30 @@ void setWindSway(gps::Shader& shader, gps::Model3D& object, const glm::mat4& obj
     float height = tree ? modelBox(object).max.y : 0.0f;
     uniform1f(program, gps::Shader::location(program, "swayHeight"), height);
     if (!tree) return;
-    // the wind (world space, see Weather) taken into the tree's own space (its rotation and scale)
     glm::vec2 wind = windDirectionVector();
     glm::vec3 windWorld(wind.x, 0.0f, wind.y);
     glm::vec3 windModel = glm::normalize(glm::inverse(glm::mat3(objectModel)) * windWorld);
     shader.setVec3("swayWind", windModel * (windSpeed * TREE_LEAN * height));
-    // a phase from the tree's position: neighbours don't sway in step
     glm::vec3 pos = glm::vec3(objectModel[3]);
     float phase = glm::fract(sin(pos.x * 12.9898f + pos.z * 78.233f) * 43758.5453f) * glm::two_pi<float>();
     shader.setFloat("swayPhase", phase);
     uniform1f(program, gps::Shader::location(program, "time"), frameTime);
 }
 
-// meshes: if given, only those meshes of the model are drawn (the town's details)
-// fade: (start, end) meters from the camera: the object dissolves (dithered) between them, instead of popping out
-// at a distance limit; (0, 0) = no fade. dither < 1: only that part of its pixels is drawn (the level of detail
-// crossfade: the full and the simplified model each draw the pixels the other doesn't, invert tells which)
+// one object: culling, its uniforms, then its meshes
 void renderObject(gps::Model3D& object, const glm::mat4& objectModel, gps::Shader& shader,
     const glm::vec3& emissive = glm::vec3(0.0f), const std::vector<bool>* meshes = nullptr,
     const glm::vec3& paint = glm::vec3(1.0f), const glm::vec2& fade = glm::vec2(0.0f), float dither = 1.0f,
     bool invert = false) {
-    // skip the objects that are not in the shadow map area / not in front of the camera
     glm::mat4 clipMatrix = depthPass ? depthPassMatrix : projection * view;
     if (!boxVisible(modelBox(object), clipMatrix * objectModel)) return;
-    if (depthPass) { // shadow map (or the grass map): only the geometry matters
+    if (depthPass) {
         gps::Shader& passShader = grassMaskPass ? grassMaskShader : depthMapShader;
         passShader.useShaderProgram();
         passShader.setMat4("model", objectModel);
         if (!grassMaskPass) {
-            // the shadow of a thing far from the camera fades out in the same way (a dithered shadow map is smoothed
-            // by the filtering of the shadows: a lighter shadow, not a hole)
             GLuint program = passShader.shaderProgram;
             uniform2f(program, gps::Shader::location(program, "fadeRange"), spotShadowPass ? glm::vec2(0.0f) : fade);
-            // the camera's position: computed again only when the view changes (not for every object)
             static glm::mat4 lastView(0.0f);
             static glm::vec3 cameraPos(0.0f);
             if (view != lastView) { lastView = view; cameraPos = cameraPosition(); }
@@ -295,7 +269,6 @@ void renderObject(gps::Model3D& object, const glm::mat4& objectModel, gps::Shade
     }
     shader.useShaderProgram();
     GLuint program = shader.shaderProgram;
-    // set for every object: the locations are looked up only once, the values sent only when they change
     static GLint windowLightsLoc = gps::Shader::location(program, "windowLights");
     static GLint hourLoc = gps::Shader::location(program, "hour");
     static GLint emissiveLoc = gps::Shader::location(program, "emissiveColor");
@@ -314,7 +287,6 @@ void renderObject(gps::Model3D& object, const glm::mat4& objectModel, gps::Shade
     uniform2f(program, fadeLoc, fade);
     uniform1f(program, ditherLoc, dither);
     uniform1i(program, invertLoc, invert);
-    // 1 = terrain (texture repetition hidden), 2 = water (animated waves + sky reflection), 0 = everything else
     uniform1i(program, surfaceModeLoc, &object == &terrain ? 1 : (&object == &water ? 2 : 0));
     uniform1f(program, timeLoc, frameTime);
     shader.setMat4("model", objectModel);
@@ -326,9 +298,7 @@ void renderObject(gps::Model3D& object, const glm::mat4& objectModel, gps::Shade
 void renderScene() {
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-    // the shadow maps from the depth passes, read by the lighting shader
     bindShadowMaps();
-    // the sky of the current time of day: fog color and water reflections
     bindSkyTexture();
 
     renderSceneObjects();
@@ -339,49 +309,45 @@ struct DrawItem {
     gps::Model3D* object;
     glm::mat4 model;
     glm::vec3 emissive;
-    float distance;   // from the camera, to the nearest point of the object
-    glm::vec3 paint;  // body color of a vehicle
-    glm::vec2 fade = glm::vec2(0.0f);   // see renderObject
+    float distance;
+    glm::vec3 paint;
+    glm::vec2 fade = glm::vec2(0.0f);
     float dither = 1.0f;
     bool invert = false;
 };
 
-// the town's details: thousands of small things, so each mesh (one material in one tile) is culled on its own,
-// by distance (beyond maxDistance they are too small to matter) and by the view volume of this pass
+// the town's details: each mesh culled on its own, by distance and by the view volume
 void renderDetails(gps::Model3D& model, const std::vector<gps::BoundingBox>& bounds, float maxDistance,
     bool fadeOut = true) {
     glm::mat4 identity(1.0f);
     glm::vec3 cameraPos = cameraPosition();
     glm::mat4 clipMatrix = depthPass ? depthPassMatrix : projection * view;
-    static std::vector<bool> visible;   // (kept between frames: no allocation each frame)
+    static std::vector<bool> visible;
     visible.assign(bounds.size(), false);
     bool any = false;
     for (size_t i = 0; i < bounds.size(); i++) {
         visible[i] = boxDistance(bounds[i], identity, cameraPos) <= maxDistance && boxVisible(bounds[i], clipMatrix);
         any = any || visible[i];
     }
-    // they dissolve over the last 20% of their distance instead of popping
     glm::vec2 fade = fadeOut ? glm::vec2(0.8f * maxDistance, maxDistance) : glm::vec2(0.0f);
     if (any) renderObject(model, identity, myBasicShader, glm::vec3(0.0f), &visible, glm::vec3(1.0f), fade);
 }
 
-// the objects of this pass, collected first and then drawn (kept between frames: no allocation each frame)
 static std::vector<DrawItem> drawList;
-static glm::vec3 passCamera;   // the camera of this pass (in the reflection pass, the mirrored one)
+static glm::vec3 passCamera;
 
 static void queue(gps::Model3D& object, const glm::mat4& m, const glm::vec3& emissive = glm::vec3(0.0f),
                   const glm::vec3& paint = glm::vec3(1.0f)) {
     drawList.push_back({ &object, m, emissive, boxDistance(modelBox(object), m, passCamera), paint });
 }
 
-// the same, dissolving between fade.x and fade.y meters from the camera
 static void queueFaded(gps::Model3D& object, const glm::mat4& m, const glm::vec2& fade, const glm::vec3& paint) {
     DrawItem item{ &object, m, glm::vec3(0.0f), boxDistance(modelBox(object), m, passCamera), paint };
     item.fade = fade;
     drawList.push_back(item);
 }
 
-// the vehicles: hundreds of them, so not drawn far away (tiny), and their shadows only near the camera
+// the vehicles: not drawn far away, their shadows only near the camera
 static void queueVehicle(int type, const glm::mat4& m, const glm::vec3& paint, bool lit) {
     float distance = boxDistance(modelBox(vehicleModels[type]), m, passCamera);
     float range = (depthPass ? DETAIL_SHADOW_DISTANCE : VEHICLE_DISTANCE) * drawDistanceScale;
@@ -396,12 +362,9 @@ static void queueVehicle(int type, const glm::mat4& m, const glm::vec3& paint, b
     }
 }
 
-// the level of detail: near, the full model; far, the simplified one; in between (a band around LOD_DISTANCE)
-// both, dithered into each other (each draws the pixels the other leaves out), so the switch doesn't pop.
-// Only in the camera pass: the shadow map always uses the full models, so the shadows keep all their detail.
+// level of detail: full model near, simplified far, dithered into each other in between
 static void queueLod(gps::Model3D& full, gps::Model3D& simple, const glm::mat4& m) {
     if (depthPass) { queue(full, m); return; }
-    // the reflection is small and wobbly: the simplified models are enough there
     if (reflectionPass) { queue(simple, m); return; }
     float d = boxDistance(modelBox(full), m, passCamera);
     float L = LOD_DISTANCE * drawDistanceScale, band = 0.15f * L;
@@ -422,13 +385,10 @@ static void queueTerrainAndTrees() {
     glm::mat4 identity(1.0f);
     queue(terrain, identity);
     if (!depthPass && !reflectionPass) {
-        queue(water, identity);   // flat, under the terrain: it doesn't cast shadows (nor is it in its own reflection)
+        queue(water, identity);
     }
-    queue(trees, identity);   // no colliders: the camera can pass through the foliage
-    // the 3D trees: dissolving far away (their shadows nearer); the far forest is the billboards of `trees`
+    queue(trees, identity);
     float treeRange = (depthPass ? TREE_SHADOW_DISTANCE : TREE_DISTANCE) * drawDistanceScale;
-    // the leafy trees of the town: one model, its tiles culled one by one, drawn right away
-    // (not in the grass map: the grass grows under them)
     if (!grassMaskPass) renderDetails(yardTrees, yardTreeBounds, reflectionPass ? REFLECTION_TREE_DISTANCE : treeRange, !reflectionPass);
     for (const NearTree& tree : nearTrees) {
         float distance = glm::distance(passCamera, glm::vec3(tree.model[3]));
@@ -464,7 +424,7 @@ static void queueLandmarks() {
     }
 }
 
-// the town's blocks and props (the parked cars among them), the ferris wheel, the street lamps and the floodlights
+// the town: blocks, props, parked cars, the ferris wheel, street lamps, floodlights
 static void queueTown() {
     glm::mat4 identity(1.0f);
     queue(cityNorth, identity);
@@ -483,7 +443,6 @@ static void queueTown() {
         queue(ferrisGondola, ferrisGondolaMatrix(i));
     }
 
-    // street lamps; the bulbs glow at night
     glm::vec3 bulbGlow = nightMode ? LAMP_GLOW : glm::vec3(0.0f);
     for (const glm::vec3& base : LAMP_POSITIONS) {
         glm::mat4 lampModel = glm::translate(identity, base);
@@ -492,7 +451,7 @@ static void queueTown() {
     }
     glm::vec3 lensGlow = floodlightsOn ? LAMP_GLOW : glm::vec3(0.0f);
     for (const SpotLight& spot : SPOT_LIGHTS) {
-        if (spotShadowPass) break;   // the light is inside the floodlight: its own housing would hide it
+        if (spotShadowPass) break;
         queue(floodlight, glm::translate(identity, spot.position));
         queue(floodlightLens, glm::translate(identity, spot.position), lensGlow);
     }
@@ -510,13 +469,13 @@ static void queueTraffic() {
     queue(trolleyWires, glm::mat4(1.0f));
 }
 
-// the pedestrians: in parts, only near the camera (their shadows nearer still)
+// the pedestrians: in parts, only near the camera
 static void queuePedestrians() {
     if (!pedestriansEnabled) return;
     float range = (depthPass ? PEDESTRIAN_SHADOW_DISTANCE : PEDESTRIAN_DISTANCE) * drawDistanceScale;
     for (const Pedestrian& p : pedestrians) {
         const Walk& w = walks[p.walk];
-        if (glm::distance(passCamera, w.points[0]) > range + w.length) continue;   // the whole way is far
+        if (glm::distance(passCamera, w.points[0]) > range + w.length) continue;
         PedestrianPose pose = pedestrianPose(p);
         if (glm::distance(passCamera, glm::vec3(pose.body[3])) > range) continue;
         glm::vec2 fade(0.75f * range, range);
@@ -529,8 +488,7 @@ static void queuePedestrians() {
     }
 }
 
-// all the objects of the scene, for every pass (shadow maps, reflection, the camera); far from the camera the
-// heavy models are replaced by their simplified copies
+// all the objects of the scene, for every pass (shadow maps, reflection, the camera)
 void renderSceneObjects() {
     drawList.clear();
     passCamera = cameraPosition();
@@ -540,9 +498,8 @@ void renderSceneObjects() {
     queueTraffic();
     queuePedestrians();
 
-    // z-buffer (course 07 - Fragment processing): drawn from near to far, the hidden fragments of the objects behind
-    // fail the depth test before the (expensive) lighting shader runs for them; the order doesn't matter for the depth map
     if (!depthPass) {
+        // near to far: hidden fragments fail the depth test before the lighting shader runs (course 07)
         std::sort(drawList.begin(), drawList.end(),
             [](const DrawItem& a, const DrawItem& b) { return a.distance < b.distance; });
     }
@@ -551,49 +508,38 @@ void renderSceneObjects() {
                      item.dither, item.invert);
     }
 
-    // the town's details (the grass map needs all of them: no grass under a hedge or a bench)
     float range = grassMaskPass ? FLT_MAX
                 : depthPass ? DETAIL_SHADOW_DISTANCE * drawDistanceScale
                 : reflectionPass ? REFLECTION_DETAIL_DISTANCE : DETAIL_DISTANCE * drawDistanceScale;
     renderDetails(detailObjects, detailObjectBounds, range, !grassMaskPass && !reflectionPass);
-    if (!depthPass && !reflectionPass) {   // flat on the ground: no shadows, too small for the reflection
+    if (!depthPass && !reflectionPass) {
         renderDetails(detailDecals, detailDecalBounds, DECAL_DISTANCE * drawDistanceScale);
     }
 }
 
-// one frame, pass after pass
+// one frame: shadow maps -> water reflection -> scene (MSAA) -> resolve -> post-processing -> screen
 void renderFrame() {
     frameTime = (float)glfwGetTime();
-    // 0. shadow maps: the scene from the sun / moon (and from the floodlights at night)
     renderShadowMap();
     renderSpotShadowMaps();
-    renderShadowPreview();   // only while the UI shows it
-    // 0b. the scene mirrored in the water
+    renderShadowPreview();
     renderReflection();
-    // 1. the scene, the sky, the birds, the smoke and the rain into the multisampled framebuffer
     bindReflection();
     glBindFramebuffer(GL_FRAMEBUFFER, msaaFBO);
     renderScene();
     renderGrass();
-    renderSkybox();   // after the objects: only fills the pixels they left empty
+    renderSkybox();
     renderBirds();
-    renderSmoke();    // blended: after everything opaque
+    renderSmoke();
     renderRain();
-    // 2. resolve: average the samples of each pixel into the texture (and copy the depth)
     glBindFramebuffer(GL_READ_FRAMEBUFFER, msaaFBO);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, resolveFBO);
-    glBlitFramebuffer(0, 0, sceneWidth, sceneHeight, 0, 0, sceneWidth, sceneHeight, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    glBlitFramebuffer(0, 0, sceneWidth, sceneHeight, 0, 0, sceneWidth, sceneHeight, GL_COLOR_BUFFER_BIT, GL_NEAREST);   // resolve: average the samples of each pixel
     glBlitFramebuffer(0, 0, sceneWidth, sceneHeight, 0, 0, sceneWidth, sceneHeight, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
-    // 3. post-processing: ambient occlusion, god rays, bloom
     renderPostProcess();
-    // 4. the image to the window (tone mapped); the UI is drawn on top after this
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     renderScreenQuad();
 }
-
-// ==============================================================================================================
-// Reflection
-// ==============================================================================================================
 
 bool reflectionsEnabled = true;
 bool reflectionPass = false;
@@ -602,7 +548,7 @@ int reflectionWidth = 0, reflectionHeight = 0;
 
 void initReflection() {
     myBasicShader.useShaderProgram();
-    myBasicShader.setVec4("clipPlane", glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));   // nothing clipped (only used in the reflection pass anyway)
+    myBasicShader.setVec4("clipPlane", glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
 }
 
 void createReflectionBuffers(int width, int height) {
@@ -620,7 +566,7 @@ void deleteReflectionBuffers() {
 
 void renderReflection() {
     if (!reflectionsEnabled) return;
-    // mirror across the water plane: y -> 2 * WATER_LEVEL - y (the camera goes under the water, looking up)
+    // mirror across the water plane: y -> 2 * WATER_LEVEL - y
     glm::mat4 mirror = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, WATER_LEVEL, 0.0f))
         * glm::scale(glm::mat4(1.0f), glm::vec3(1.0f, -1.0f, 1.0f))
         * glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -WATER_LEVEL, 0.0f));
@@ -628,10 +574,9 @@ void renderReflection() {
     view = cameraView * mirror;
     myBasicShader.useShaderProgram();
     myBasicShader.setMat4("view", view);
-    // keep only what is above the water (a little margin hides the seam at the shore)
     myBasicShader.setVec4("clipPlane", glm::vec4(0.0f, 1.0f, 0.0f, -(WATER_LEVEL - 0.05f)));
     glEnable(GL_CLIP_DISTANCE0);
-    glFrontFace(GL_CW);   // a mirror flips the order of the vertices: the front faces are now clockwise
+    glFrontFace(GL_CW);   // a mirror flips the winding of the triangles
 
     glBindFramebuffer(GL_FRAMEBUFFER, reflectionFBO);
     glViewport(0, 0, reflectionWidth, reflectionHeight);

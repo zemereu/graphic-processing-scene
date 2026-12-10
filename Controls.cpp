@@ -11,28 +11,27 @@
 float cameraSpeed = 30.0f;
 float cameraSprintFactor = 4.0f;
 
-// mouse
 bool firstMouse = true;
 double lastX, lastY;
 float yaw = -90.0f, pitch = 0.0f;
 float mouseSensitivity = 0.1f;
 
-const float OBJECT_MOVE_SPEED = 20.0f;    // meters per second
-const float OBJECT_ROTATE_SPEED = 45.0f;  // degrees per second
-const float OBJECT_SCALE_SPEED = 0.5f;    // +50% per second
+const float OBJECT_MOVE_SPEED = 20.0f;   // meters per second
+const float OBJECT_ROTATE_SPEED = 45.0f;   // degrees per second
+const float OBJECT_SCALE_SPEED = 0.5f;   // +50% per second
 
 bool sceneReady = false;
 
 void windowResizeCallback(GLFWwindow* window, int width, int height) {
     fprintf(stdout, "Window resized! New width: %d , and height: %d\n", width, height);
-    if (width == 0 || height == 0) return; // window minimized
-    firstMouse = true; // the cursor is re-centered on resize
+    if (width == 0 || height == 0) return;   // window minimized
+    firstMouse = true;
 
     int fbWidth, fbHeight;
     glfwGetFramebufferSize(window, &fbWidth, &fbHeight);
     myWindow.setWindowDimensions(WindowDimensions{ fbWidth, fbHeight });
     glViewport(0, 0, fbWidth, fbHeight);
-    if (!sceneReady) return;   // still loading: the framebuffers are made at the end, at this size
+    if (!sceneReady) return;
     createSceneFramebuffers(fbWidth, fbHeight);
 
     uploadProjection(fbWidth, fbHeight);
@@ -89,9 +88,9 @@ void keyboardCallback(GLFWwindow* window, int key, int scancode, int action, int
 
 void mouseCallback(GLFWwindow* window, double xpos, double ypos) {
     if (glfwGetInputMode(window, GLFW_CURSOR) != GLFW_CURSOR_DISABLED) return;
-    if (tourActive) return; // the tour controls the camera
+    if (tourActive) return;
 
-    if (firstMouse) {
+    if (firstMouse) {   // first event (start, resize, M, end of a tour): only remember where the cursor is
         lastX = xpos;
         lastY = ypos;
         firstMouse = false;
@@ -119,9 +118,9 @@ void setWindowCallbacks() {
 }
 
 void processMovement() {
-    if (tourActive) return; // the tour controls the camera
+    if (tourActive) return;
 
-    updateColliders(); // the building and the restaurant may have moved since the last frame
+    updateColliders();   // the building and the restaurant may have moved since the last frame
 
     float distance = cameraSpeed * deltaTime;
     if (pressedKeys[GLFW_KEY_LEFT_SHIFT]) {
@@ -149,7 +148,7 @@ void processMovement() {
     }
 }
 
-// arrows: move, Q/E: rotate, Z/X: scale, R: reset
+// arrows: move, Q/E: rotate, Z/X: scale, R: reset (Palatul Telefoanelor)
 void processObjectTransform() {
     if (pressedKeys[GLFW_KEY_UP])    telefoanePos.z -= OBJECT_MOVE_SPEED * deltaTime;
     if (pressedKeys[GLFW_KEY_DOWN])  telefoanePos.z += OBJECT_MOVE_SPEED * deltaTime;

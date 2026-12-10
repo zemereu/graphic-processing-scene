@@ -26,7 +26,7 @@ namespace gps {
     public:
         void Create(int width=800, int height=600, const char *title="OpenGL Project");
         void Delete();
-        void toggleFullscreen();   // borderless full screen <-> a window (the size it had)
+        void toggleFullscreen();
 
         GLFWwindow* getWindow();
         WindowDimensions getWindowDimensions();
@@ -34,12 +34,12 @@ namespace gps {
 
     private:
         WindowDimensions dimensions;
-        WindowDimensions windowed;   // the window's size when not full screen
+        WindowDimensions windowed;
         bool borderless = false;
         GLFWwindow *window;
 
-        void fitMonitor();         // no frame, as big as the main monitor
+        void fitMonitor();
     };
 }
 
-#endif //WINDOW_HPP
+#endif

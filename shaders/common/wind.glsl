@@ -1,13 +1,9 @@
-// The wind in the trees and the flags, the same in the main pass (basic.vert) and in the shadow maps (shadow.vert),
-// so the shadows move with the trees and the flags. Set by the Renderer for each object.
+uniform vec3 swayWind;
+uniform float swayHeight;
+uniform float swayPhase;
+uniform float time;
 
-// wind in the trees (swayHeight = 0 for every other object): the tree bends away from the wind, more and more towards
-// the top (the trunk stays planted), in gusts; the branches also flutter faster, more at their tips
-uniform vec3 swayWind;     // model space: direction of the wind * how far the top of the tree leans (model units)
-uniform float swayHeight;  // height of the tree (model units)
-uniform float swayPhase;   // different for every tree, so they don't all move together
-uniform float time;        // seconds
-
+// trees bend away from the wind, more towards the top
 vec3 windSway(vec3 p)
 {
     if (swayHeight <= 0.0f) return p;
@@ -17,17 +13,15 @@ vec3 windSway(vec3 p)
     return p + swayWind * (h * h * gust + h * flutter);
 }
 
+uniform float flagWave;
+uniform float flagLength;
 
-// flags (flagWave = 0 for every other object): the cloth streams away from the pole (+x), waves run along it, faster
-// and bigger in a strong wind; in a calm it hangs down along the pole. n: the bent normal (model space)
-uniform float flagWave;    // the wind speed at the flag (m/s); 0 = not a flag
-uniform float flagLength;  // model units
-
+// flags: waves along the cloth
 vec3 flagCloth(vec3 p, out vec3 n)
 {
     float u = clamp(p.x / flagLength, 0.0f, 1.0f);
-    float s = clamp(flagWave / 8.0f, 0.0f, 1.0f);              // 0 = calm, 1 = streaming
-    float droop = radians(80.0f) * (1.0f - s) * (1.0f - s);    // how far it hangs down
+    float s = clamp(flagWave / 8.0f, 0.0f, 1.0f);
+    float droop = radians(80.0f) * (1.0f - s) * (1.0f - s);
     float k = 6.2832f / (0.9f * flagLength);
     float phase = k * p.x - (2.5f + 0.6f * flagWave) * time + 0.8f * p.y;
     float a = 0.03f + 0.05f * s;

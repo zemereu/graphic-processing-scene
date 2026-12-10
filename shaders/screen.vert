@@ -1,7 +1,6 @@
 #version 410 core
 
-// fullscreen triangle generated from gl_VertexID (no vertex buffer needed):
-// vertices (0,0), (2,0), (0,2) in texture space cover the whole screen
+// fullscreen triangle generated from gl_VertexID (no vertex buffer needed)
 out vec2 texCoords;
 
 void main()

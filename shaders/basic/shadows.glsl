@@ -1,33 +1,25 @@
-// basic.frag: the shadows. Of the sun / moon: cascaded shadow maps (Lighting.hpp), one layer per cascade, orthographic;
-// of the floodlights: one layer per spot light, perspective. Both: PCF over 3x3 texels for soft edges.
-// Uses the fragment's worldPos, fPosEye and normalEye (basic.frag).
-
-// shadows of the directional light: cascaded shadow maps (Lighting.hpp), one layer per cascade
 uniform sampler2DArray shadowMap;
 uniform bool shadowsEnabled;
 uniform mat4 lightSpaceMatrices[3];
-uniform float cascadeSplits[4];       // where each cascade starts / ends (meters from the camera)
-uniform float cascadeTexel[3];        // meters covered by one texel of each cascade
-uniform float cascadeDepthRange[3];   // meters between each cascade's near and far planes
-// shadows of the floodlights: one layer per spot light, perspective projections
+uniform float cascadeSplits[4];
+uniform float cascadeTexel[3];
+uniform float cascadeDepthRange[3];
 uniform sampler2DArray spotShadowMaps;
 uniform mat4 spotLightSpace[MAX_SPOT_LIGHTS];
-uniform int numSpotShadows;          // 0 = no floodlight shadows
-uniform vec2 spotShadowNearFar;      // near / far planes of their projections (meters)
+uniform int numSpotShadows;
+uniform vec2 spotShadowNearFar;
 
-// shadow mapping: is something closer to the light than this fragment, in cascade i?
+// shadow mapping (Lab 9) in cascade i: 0 = lit, 1 = in shadow
 float cascadeShadow(int i, float NdotL)
 {
-    // position seen from the light -> shadow map coordinates in [0, 1] (orthographic: no division needed)
     vec3 p = (lightSpaceMatrices[i] * vec4(worldPos, 1.0f)).xyz * 0.5f + 0.5f;
     if (p.z > 1.0f) return 0.0f;
 
-    // bias against "shadow acne" (a surface shadowing itself): about one texel of this cascade, more on surfaces at
-    // an angle to the light; in meters, then as a fraction of the cascade's depth range
+    // bias against shadow acne: ~1 texel, more on surfaces at an angle to the light
     float bias = cascadeTexel[i] * (1.5f + 4.0f * (1.0f - NdotL)) / cascadeDepthRange[i];
 
-    // PCF: average of 3x3 neighbouring tests -> soft shadow edges instead of jagged ones
     float shadow = 0.0f;
+    // PCF: average of 3x3 tests -> soft edges
     vec2 texelSize = 1.0f / vec2(textureSize(shadowMap, 0).xy);
     for (int x = -1; x <= 1; x++) {
         for (int y = -1; y <= 1; y++) {
@@ -38,8 +30,7 @@ float cascadeShadow(int i, float NdotL)
     return shadow / 9.0f;
 }
 
-// the cascade is chosen by the fragment's distance from the camera; over the last 10% of a cascade the shadow blends
-// into the next one, so the change of resolution is not visible as a line
+// the cascade by distance; over its last 10% it blends into the next one
 float computeShadow(vec3 lightDirEye)
 {
     if (!shadowsEnabled) return 0.0f;
@@ -51,26 +42,25 @@ float computeShadow(vec3 lightDirEye)
     float end = cascadeSplits[i + 1];
     float blendStart = end - 0.1f * (end - cascadeSplits[i]);
     if (d > blendStart) {
-        float next = i < 2 ? cascadeShadow(i + 1, NdotL) : 0.0f;   // after the last one: no shadow
+        float next = i < 2 ? cascadeShadow(i + 1, NdotL) : 0.0f;
         shadow = mix(shadow, next, (d - blendStart) / (end - blendStart));
     }
     return shadow;
 }
 
-// perspective depth -> distance from the light along its axis (meters)
+// perspective depth -> meters
 float linearDepth(float d)
 {
     float n = spotShadowNearFar.x, f = spotShadowNearFar.y;
     return n * f / (f - d * (f - n));
 }
 
-// floodlight i: is something between it and this fragment? The depths are compared as distances in meters, so the
-// same bias works near and far (the perspective depth buffer is much finer near the light than far from it)
+// floodlight shadow: depths compared in meters, so one bias works near and far
 float computeSpotShadow(int i, vec3 worldPos, vec3 lightDirEye)
 {
     if (i >= numSpotShadows) return 0.0f;
     vec4 p = spotLightSpace[i] * vec4(worldPos, 1.0f);
-    if (p.w <= 0.0f) return 0.0f;                    // behind the light
+    if (p.w <= 0.0f) return 0.0f;
     vec3 c = p.xyz / p.w * 0.5f + 0.5f;
     if (c.z > 1.0f) return 0.0f;
     float current = linearDepth(c.z);

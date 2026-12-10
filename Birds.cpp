@@ -14,17 +14,17 @@ float birdTime = 0.0f;
 
 // each flock roams around its own part of the town
 struct FlockArea {
-    glm::vec3 center;    // y = height above the ground
+    glm::vec3 center;
     float radius;
-    float speed;         // how fast its target moves (radians per second along its loop)
+    float speed;
 };
 const FlockArea FLOCK_AREAS[BIRD_FLOCKS] = {
-    { glm::vec3(0.0f, 55.0f, 150.0f), 150.0f, 0.05f },     // over the Administrative Palace and its plaza
-    { glm::vec3(-420.0f, 70.0f, 200.0f), 120.0f, 0.06f },  // around Genex
-    { glm::vec3(250.0f, 45.0f, 0.0f), 160.0f, 0.04f },     // over the river
+    { glm::vec3(0.0f, 55.0f, 150.0f), 150.0f, 0.05f },
+    { glm::vec3(-420.0f, 70.0f, 200.0f), 120.0f, 0.06f },
+    { glm::vec3(250.0f, 45.0f, 0.0f), 160.0f, 0.04f },
 };
 
-// the point a flock heads for: a slow loop (Lissajous curve) over its area, rising and falling a little
+// the point a flock heads for: a slow Lissajous loop over its area
 glm::vec3 flockTarget(int flock, float t) {
     const FlockArea& a = FLOCK_AREAS[flock];
     float w = a.speed * t + flock * 2.1f;
@@ -33,18 +33,13 @@ glm::vec3 flockTarget(int flock, float t) {
     return p;
 }
 
-// bird mesh, model space: x = right wing, y = up, z = forward (meters, ~1.6 m wingspan, like a gull).
-// The 4th value is how far along the wing the vertex is (0 = body, 1 = wing tip): it decides how much it flaps.
+// bird mesh, model space
 const float BIRD_MESH[] = {
-    // body
     -0.06f, 0.0f,  0.00f, 0.0f,   0.06f, 0.0f,  0.00f, 0.0f,   0.00f, 0.02f,  0.35f, 0.0f,
     -0.06f, 0.0f,  0.00f, 0.0f,   0.00f, 0.0f, -0.30f, 0.0f,   0.06f, 0.0f,  0.00f, 0.0f,
-    // tail
     -0.10f, 0.0f, -0.42f, 0.0f,   0.00f, 0.0f, -0.25f, 0.0f,   0.10f, 0.0f, -0.42f, 0.0f,
-    // left wing: root -> middle -> tip
     -0.05f, 0.0f,  0.10f, 0.0f,  -0.40f, 0.0f,  0.04f, 0.5f,  -0.05f, 0.0f, -0.10f, 0.0f,
     -0.40f, 0.0f,  0.04f, 0.5f,  -0.80f, 0.0f, -0.15f, 1.0f,  -0.05f, 0.0f, -0.10f, 0.0f,
-    // right wing
      0.05f, 0.0f,  0.10f, 0.0f,   0.40f, 0.0f,  0.04f, 0.5f,   0.05f, 0.0f, -0.10f, 0.0f,
      0.40f, 0.0f,  0.04f, 0.5f,   0.80f, 0.0f, -0.15f, 1.0f,   0.05f, 0.0f, -0.10f, 0.0f,
 };
@@ -83,7 +78,6 @@ void initBirds() {
     glBufferData(GL_ARRAY_BUFFER, sizeof(BIRD_MESH), BIRD_MESH, GL_STATIC_DRAW);
     glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void*)0);
     glEnableVertexAttribArray(0);
-    // per bird (instancing): position, forward direction, wing beat
     glGenBuffers(1, &birdInstanceVBO);
     glBindBuffer(GL_ARRAY_BUFFER, birdInstanceVBO);
     glBufferData(GL_ARRAY_BUFFER, birds.size() * sizeof(BirdInstance), nullptr, GL_DYNAMIC_DRAW);
@@ -108,7 +102,6 @@ void updateBirds() {
     std::vector<glm::vec3> acceleration(birds.size(), glm::vec3(0.0f));
     for (size_t i = 0; i < birds.size(); i++) {
         Bird& b = birds[i];
-        // the three rules, over the neighbours of the same flock
         glm::vec3 separation(0.0f), averageVelocity(0.0f), averagePosition(0.0f);
         int neighbours = 0;
         for (size_t j = 0; j < birds.size(); j++) {
@@ -117,7 +110,7 @@ void updateBirds() {
             float distance = glm::length(d);
             if (distance > BIRD_NEIGHBOUR_RADIUS) continue;
             if (distance < BIRD_SEPARATION_RADIUS && distance > 1e-3f) {
-                separation += d / (distance * distance);   // the closer, the stronger the push away
+                separation += d / (distance * distance);   // separation: the closer, the stronger
             }
             averageVelocity += birds[j].velocity;
             averagePosition += birds[j].position;
@@ -126,15 +119,12 @@ void updateBirds() {
         glm::vec3 a = 8.0f * separation;
         if (neighbours > 0) {
             a += 1.0f * (averageVelocity / (float)neighbours - b.velocity);   // alignment
-            a += 0.4f * (averagePosition / (float)neighbours - b.position);  // cohesion
+            a += 0.4f * (averagePosition / (float)neighbours - b.position);   // cohesion
         }
-        // the flock's target: steer towards it at full speed
         glm::vec3 toTarget = flockTarget(b.flock, birdTime) - b.position;
         if (glm::length(toTarget) > 1e-3f) {
             a += 0.6f * (glm::normalize(toTarget) * BIRD_MAX_SPEED - b.velocity);
         }
-        // keep above the ground, and around the buildings: look a little ahead; if that point is inside a building,
-        // climb and turn to the side
         float ground = groundHeight(b.position.x, b.position.z);
         if (b.position.y < ground + BIRD_GROUND_CLEARANCE) a.y += 10.0f;
         glm::vec3 ahead = b.position + glm::normalize(b.velocity) * BIRD_LOOK_AHEAD;
@@ -149,7 +139,6 @@ void updateBirds() {
         float speed = glm::clamp(glm::length(b.velocity), BIRD_MIN_SPEED, BIRD_MAX_SPEED);
         b.velocity = glm::normalize(b.velocity) * speed;
         b.position += b.velocity * dt;
-        // flapping while climbing or speeding up, gliding while descending
         float wantFlap = b.velocity.y > -0.5f ? 1.0f : 0.15f;
         b.flap += (wantFlap - b.flap) * glm::min(dt * 2.0f, 1.0f);
         b.phase = fmod(b.phase + dt * glm::two_pi<float>() * 3.5f * (0.3f + 0.7f * b.flap), glm::two_pi<float>());
@@ -174,9 +163,9 @@ void renderBirds() {
     birdShader.setFloat("fogDensity", fogEnabled ? fogDensity : 0.0f);
     birdShader.setInt("fogMode", fogMode);
 
-    glEnable(GL_BLEND);   // they fade in the fog
+    glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glDisable(GL_CULL_FACE);   // thin wings, seen from above and from below
+    glDisable(GL_CULL_FACE);
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
     glBindVertexArray(birdVAO);
     glDrawArraysInstanced(GL_TRIANGLES, 0, birdVertexCount, (GLsizei)instances.size());

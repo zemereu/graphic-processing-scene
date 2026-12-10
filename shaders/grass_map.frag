@@ -11,7 +11,6 @@ uniform sampler2D diffuseTexture;
 
 void main()
 {
-    // the transparent parts of the foliage don't cover the ground (same alpha test as basic.frag)
     if (texture(diffuseTexture, fTexCoords).a < 0.5f) discard;
     fColor = vec4(grass ? 1.0f : 0.0f, worldHeight, 0.0f, 1.0f);
 }

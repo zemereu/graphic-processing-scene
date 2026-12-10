@@ -16,7 +16,6 @@
 #include <string>
 #include <vector>
 
-
 namespace gps {
 
     struct Vertex {
@@ -29,7 +28,6 @@ namespace gps {
     struct Texture {
 
         GLuint id;
-        //ambientTexture, diffuseTexture, specularTexture
         std::string type;
         std::string path;
     };
@@ -53,10 +51,10 @@ namespace gps {
         std::vector<Vertex> vertices;
         std::vector<GLuint> indices;
         std::vector<Texture> textures;
-        bool glass = false;   // material "Glass": the shader gives it reflections of the sky
-        bool grass = false;   // grass ground ("GGrass..."): the 3D grass grows on it (Grass.cpp)
-        int ground = 0;       // 1: a road (in the snow: cleared by the traffic, slush), 2: a sidewalk / path (trodden)
-        bool paint = false;   // car body ("...Paint"): its color is given per vehicle (uniform paintColor)
+        bool glass = false;
+        bool grass = false;
+        int ground = 0;
+        bool paint = false;
 
 	    Mesh(std::vector<Vertex> vertices, std::vector<GLuint> indices, std::vector<Texture> textures);
 
@@ -65,13 +63,12 @@ namespace gps {
 	    void Draw(const gps::Shader& shader);
 
     private:
-        /*  Render data  */
+
         Buffers buffers;
 
-	    // Initializes all the buffer objects/arrays
 	    void setupMesh();
 
     };
 
 }
-#endif /* Mesh_hpp */
+#endif

@@ -1,6 +1,6 @@
 #version 410 core
 
-// one cascade of the shadow map as a grayscale image (UI preview); the depths are stretched for contrast
+// one cascade of the shadow map as a grayscale image (UI preview)
 in vec2 texCoords;
 out vec4 fColor;
 

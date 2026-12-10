@@ -1,11 +1,11 @@
 #version 410 core
 
-// the skybox: a unit cube around the camera; each vertex position is also the direction it shows
+// the skybox: a unit cube around the camera
 layout(location=0) in vec3 vPosition;
 
 out vec3 skyDir;
 
-uniform mat4 view;         // rotation only
+uniform mat4 view;
 uniform mat4 projection;
 
 void main()

@@ -1,7 +1,7 @@
 #include "Scene.hpp"
 #include "Traffic.hpp"
-#include "Lighting.hpp"   // the street lamps and the floodlights of the layout
-#include "UI.hpp"   // the loading screen
+#include "Lighting.hpp"
+#include "UI.hpp"
 #include "Weather.hpp"
 
 #include <fstream>
@@ -10,18 +10,17 @@
 #include <random>
 #include <sstream>
 
-// models
 gps::Model3D terrain;
-gps::Model3D water;     // river and cooling pond, drawn with moving waves
+gps::Model3D water;
 gps::Model3D satuMare;
 gps::Model3D genex;
 gps::Model3D genexRestaurant;
 gps::Model3D genexLights;
-gps::Model3D romanitaLights, telefoaneLights, satuMareLights;   // lit windows, drawn (glowing) only at night      // lit windows of Genex, drawn (glowing) only at night
+gps::Model3D romanitaLights, telefoaneLights, satuMareLights;
 gps::Model3D panorama;
 gps::Model3D telefoane;
 gps::Model3D floodlight;
-gps::Model3D floodlightLens;   // only the lenses glow at night
+gps::Model3D floodlightLens;
 gps::Model3D lampPost;
 gps::Model3D lampBulb;
 gps::Model3D cityNorth, citySouth, cityProps, cityLights;
@@ -43,14 +42,12 @@ const VehicleType VEHICLES[VEHICLE_TYPES] = {
     { "models/vehicles/gaz52/gaz52.obj", "models/vehicles/gaz52/gaz52_lights.obj", 6.4f, false, 3, false },
     { "models/vehicles/ural4320/ural4320.obj", "models/vehicles/ural4320/ural4320_lights.obj", 7.37f, false, 2, false },
     { "models/vehicles/laz699/laz699.obj", "models/vehicles/laz699/laz699_lights.obj", 10.2f, false, 3, false },
-    // the trolleybus: the bus body, the poles on the roof drawn with it (trolleyPoles)
     { "models/vehicles/laz699/laz699.obj", "models/vehicles/laz699/laz699_lights.obj", 10.2f, false, 0, false },
 };
 gps::Model3D vehicleModels[VEHICLE_TYPES];
 gps::Model3D vehicleLights[VEHICLE_TYPES];
 
-// the usual car colors of the '70s-'80s (sRGB): white, beige, red, cherry, navy, sky blue, green, olive, mustard,
-// orange, grey-blue, coffee, black
+// the usual car colors of the '70s-'80s (sRGB)
 glm::vec3 vehiclePaint(unsigned int seed) {
     static const unsigned char colors[][3] = {
         { 235, 235, 228 }, { 214, 196, 150 }, { 160, 30, 25 }, { 100, 20, 30 }, { 30, 45, 90 }, { 110, 160, 200 },
@@ -71,17 +68,15 @@ std::vector<NearTree> nearTrees;
 gps::Model3D detailObjects, detailDecals;
 std::vector<gps::BoundingBox> detailObjectBounds, detailDecalBounds;
 
-// animations
 float restaurantAngle = 0.0f;
 const float RESTAURANT_SPEED = 6.0f;
-const float FERRIS_SPEED = 4.0f;         // degrees per second
+const float FERRIS_SPEED = 4.0f;   // degrees per second
 float ferrisAngle = 0.0f;
 
-// keyboard-controlled object (Palatul Telefoanelor)
 Placement satuMarePlace{ { 0.0f, 0.0f, 60.0f }, 0.0f };
 Placement genexPlace{ { -420.0f, 0.0f, 196.0f }, 0.0f };
 Placement panoramaPlace{ { -100.0f, 70.0f, -520.0f }, 0.0f };
-Placement motherlandPlace{ { 450.0f, 35.0f, -150.0f }, -90.0f };   // facing south, the town
+Placement motherlandPlace{ { 450.0f, 35.0f, -150.0f }, -90.0f };
 Placement romanitaPlace{ { 200.0f, 0.0f, 280.0f }, 0.0f };
 Placement powerPlantPlace{ { -780.0f, 0.0f, 70.0f }, 0.0f };
 Placement dugaPlace{ { -700.0f, 0.0f, -330.0f }, 0.0f };
@@ -89,10 +84,10 @@ Placement pripyatPlace{ { -780.0f, 0.0f, 250.0f }, 0.0f };
 Placement ferrisPlace{ { -640.0f, 0.0f, 320.0f }, 0.0f };
 Placement telefoanePlace{ { -170.0f, 0.0f, 140.0f }, 0.0f };
 glm::vec3 telefoanePos = telefoanePlace.pos;
-float telefoaneAngle = 0.0f;   // degrees, around its own vertical axis
-float telefoaneScale = 1.0f;   // uniform scale
+float telefoaneAngle = 0.0f;
+float telefoaneScale = 1.0f;
 
-// street lamps and parked cars of the town: "lamp x y z yaw" or "car <color> x y z yaw"
+// street lamps and parked cars of the town
 bool loadCityProps(const char* path) {
     std::ifstream in(path);
     if (!in) {
@@ -101,15 +96,14 @@ bool loadCityProps(const char* path) {
     }
     std::string kind;
     while (in >> kind) {
-        if (kind[0] == '#') { std::getline(in, kind); continue; }   // comment line
+        if (kind[0] == '#') { std::getline(in, kind); continue; }
         int car = -1;
-        bool wreck = kind == "wreck";   // an abandoned vehicle (the zone): that very type, rusty, sunk on one side
+        bool wreck = kind == "wreck";
         if (kind == "car" || wreck) in >> car;
         float x, y, z, yaw;
         in >> x >> y >> z >> yaw;
         glm::mat4 m = glm::translate(glm::mat4(1.0f), glm::vec3(x, y - (wreck ? 0.08f : 0.0f), z));
         m = glm::rotate(m, glm::radians(yaw), glm::vec3(0.0f, 1.0f, 0.0f));
-        // a parked car: one of the vehicles that park, chosen from its place (always the same)
         unsigned int seed = (unsigned int)(fabs(x) * 7.0f) * 73856093u ^ (unsigned int)(fabs(z) * 7.0f) * 19349663u;
         glm::vec3 paint = vehiclePaint(seed);
         if (wreck) {
@@ -126,7 +120,7 @@ bool loadCityProps(const char* path) {
     return true;
 }
 
-// one line per tree: species x y z yaw(degrees) scale
+// one line per tree
 bool loadNearTrees(const char* path) {
     std::ifstream in(path);
     if (!in) {
@@ -136,7 +130,7 @@ bool loadNearTrees(const char* path) {
     std::string name;
     std::vector<std::pair<const gps::Model3D*, glm::mat4>> leafy;
     while (in >> name) {
-        if (name[0] == '#') { std::getline(in, name); continue; }   // comment line
+        if (name[0] == '#') { std::getline(in, name); continue; }
         float x, y, z, yaw, scale;
         in >> x >> y >> z >> yaw >> scale;
         for (int i = 0; i < TREE_SPECIES_COUNT; i++) {
@@ -144,13 +138,11 @@ bool loadNearTrees(const char* path) {
                 glm::mat4 m = glm::translate(glm::mat4(1.0f), glm::vec3(x, y, z));
                 m = glm::rotate(m, glm::radians(yaw), glm::vec3(0.0f, 1.0f, 0.0f));
                 m = glm::scale(m, glm::vec3(scale));
-                if (i >= FIRST_LEAFY_TREE) leafy.push_back({ &treeModels[i], m });   // merged below
+                if (i >= FIRST_LEAFY_TREE) leafy.push_back({ &treeModels[i], m });
                 else nearTrees.push_back({ i, m });
             }
         }
     }
-    // the leafy trees (hundreds, tools/landmarks.py): copies of their models merged, one mesh per 150 m tile and
-    // material, culled one by one like the details
     yardTrees.BuildMerged(leafy, 150.0f);
     yardTreeBounds = yardTrees.GetMeshBounds();
     return true;
@@ -200,7 +192,6 @@ void loadFlags(const char* path) {
     }
 }
 
-// where the top of the flag is, in the world
 static glm::vec3 flagTop(const Flag& f) {
     Placement* p = placementNamed(f.on);
     glm::mat4 base = p ? placed(*p) : glm::mat4(1.0f);
@@ -208,7 +199,6 @@ static glm::vec3 flagTop(const Flag& f) {
 }
 
 glm::mat4 flagMatrix(const Flag& f) {
-    // the flag's x axis (from the pole) turned towards where the wind blows (world space)
     return glm::rotate(glm::translate(glm::mat4(1.0f), flagTop(f)), glm::radians(f.angle), glm::vec3(0.0f, 1.0f, 0.0f));
 }
 
@@ -226,7 +216,6 @@ static void updateFlags() {
     }
 }
 
-// layout.txt: one line per object: <name> x y z yaw  |  lamp x y z  |  floodlight x y z  target_x target_y target_z
 void loadLayout(const char* path) {
     std::ifstream in(path);
     if (!in) {
@@ -237,7 +226,7 @@ void loadLayout(const char* path) {
     std::vector<SpotLight> spots;
     std::string name;
     while (in >> name) {
-        if (name[0] == '#') { std::getline(in, name); continue; }   // comment line
+        if (name[0] == '#') { std::getline(in, name); continue; }
         glm::vec3 p;
         in >> p.x >> p.y >> p.z;
         if (name == "lamp") {
@@ -259,17 +248,15 @@ void loadLayout(const char* path) {
     resetTelefoane();
 }
 
-const float LOADING_MODELS = 0.85f;   // the part of the loading screen's bar for the models
+const float LOADING_MODELS = 0.85f;
 
-// the size of a file (for the progress bar: the time to load a model goes with its size)
 static long fileSize(const std::string& path) {
-    std::ifstream f(path, std::ios::binary | std::ios::ate);   // opened at the end: its position is the size
+    std::ifstream f(path, std::ios::binary | std::ios::ate);
     return f ? (long)f.tellg() : 0;
 }
 
 void initModels() {
     loadLayout("models/layout.txt");
-    // all the models to load, then loaded one by one with the loading screen in between
     std::vector<std::pair<gps::Model3D*, std::string>> jobs = {
         { &terrain, "models/terrain/terrain.obj" }, { &water, "models/terrain/water.obj" },
         { &satuMare, "models/satu_mare/satu_mare.obj" }, { &genex, "models/genex/genex.obj" },
@@ -311,7 +298,7 @@ void initModels() {
         jobs.push_back({ &treeModels[i], std::string("models/trees/tree_") + TREE_SPECIES[i] + ".obj" });
     }
     double total = 0.0, done = 0.0;
-    for (auto& job : jobs) total += (double)fileSize(job.second) + 1e5;   // + a little for the textures
+    for (auto& job : jobs) total += (double)fileSize(job.second) + 1e5;
     for (auto& job : jobs) {
         showLoading(LOADING_MODELS * (float)(done / total), job.second.c_str());
         job.first->LoadModel(job.second);
@@ -339,32 +326,30 @@ void resetTelefoane() {
     telefoaneScale = 1.0f;
 }
 
-// model matrices, shared by rendering and collision detection
 glm::mat4 satuMareMatrix() { return placed(satuMarePlace); }
 glm::mat4 genexMatrix() { return placed(genexPlace); }
 glm::mat4 panoramaMatrix() { return placed(panoramaPlace); }
 
+// rotate around its own axis, then move it on top of the tower (T * R)
 glm::mat4 restaurantMatrix() {
-    // rotate around its own axis first, then move it on top of the tower (T * R)
     glm::mat4 m = glm::translate(placed(genexPlace), RESTAURANT_OFFSET);
     return glm::rotate(m, glm::radians(restaurantAngle), glm::vec3(0.0f, 1.0f, 0.0f));
 }
 
+// the wheel turns around its horizontal axle
 glm::mat4 ferrisWheelMatrix() {
-    // the wheel turns around its horizontal axle (Z), at the height of the hub
     glm::mat4 m = glm::translate(placed(ferrisPlace), glm::vec3(0.0f, FERRIS_HUB_HEIGHT, 0.0f));
     return glm::rotate(m, glm::radians(ferrisAngle), glm::vec3(0.0f, 0.0f, 1.0f));
 }
 
-// the gondolas hang from the rim: they follow the wheel, but only by translation, so they stay upright
 glm::mat4 ferrisGondolaMatrix(int i) {
     float angle = glm::radians(ferrisAngle) + glm::two_pi<float>() * i / FERRIS_GONDOLAS;
     glm::vec3 offset = glm::vec3(0.0f, FERRIS_HUB_HEIGHT, 0.0f) + FERRIS_RADIUS * glm::vec3(cos(angle), sin(angle), 0.0f);
     return glm::translate(placed(ferrisPlace), offset);
 }
 
+// T * R * S: scale and rotate around its base, then move it into place
 glm::mat4 telefoaneMatrix() {
-    // T * R * S: scale and rotate around the building's own base, then move it into place
     glm::mat4 m = glm::translate(glm::mat4(1.0f), telefoanePos);
     m = glm::rotate(m, glm::radians(telefoaneAngle), glm::vec3(0.0f, 1.0f, 0.0f));
     return glm::scale(m, glm::vec3(telefoaneScale));

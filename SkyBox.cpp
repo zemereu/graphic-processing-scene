@@ -13,16 +13,14 @@ namespace gps {
 
     void SkyBox::Draw(gps::Shader& shader, const glm::mat4& viewMatrix, const glm::mat4& projectionMatrix) {
         shader.useShaderProgram();
-        // only the rotation of the view: the translation is dropped, the cube moves with the camera
         glm::mat4 skyView = glm::mat4(glm::mat3(viewMatrix));
         shader.setMat4("view", skyView);
         shader.setMat4("projection", projectionMatrix);
 
-        // the sky is written at depth 1 (the far plane): it passes only where the depth buffer is still clear
-        glDepthFunc(GL_LEQUAL);
+        glDepthFunc(GL_LEQUAL);   // the sky is at depth 1: it fills only the pixels nothing else covered
         glDepthMask(GL_FALSE);
-        glDisable(GL_CULL_FACE);                     // seen from the inside
-        glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);   // the wireframe/points view modes apply to the objects only
+        glDisable(GL_CULL_FACE);
+        glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
         glBindVertexArray(skyboxVAO);
         glDrawArrays(GL_TRIANGLES, 0, 36);
         glBindVertexArray(0);
@@ -32,7 +30,6 @@ namespace gps {
     }
 
     void SkyBox::InitSkyBox() {
-        // the unit cube, 2 triangles per face
         const float v[] = {
             -1, 1,-1,  -1,-1,-1,   1,-1,-1,   1,-1,-1,   1, 1,-1,  -1, 1,-1,
             -1,-1, 1,  -1,-1,-1,  -1, 1,-1,  -1, 1,-1,  -1, 1, 1,  -1,-1, 1,
@@ -55,7 +52,6 @@ namespace gps {
         GLuint textureID;
         glGenTextures(1, &textureID);
         glBindTexture(GL_TEXTURE_CUBE_MAP, textureID);
-        // one face per target: GL_TEXTURE_CUBE_MAP_POSITIVE_X + i goes +X, -X, +Y, -Y, +Z, -Z
         for (GLuint i = 0; i < faces.size(); i++) {
             int width, height, channels;
             unsigned char* image = stbi_load(faces[i].c_str(), &width, &height, &channels, 4);
@@ -63,13 +59,11 @@ namespace gps {
                 std::cerr << "Skybox face failed to load: " << faces[i] << std::endl;
                 continue;
             }
-            // sRGB photo: the GPU converts it to linear colors when sampling, like the models' color textures
             glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, GL_SRGB8, width, height, 0, GL_RGBA,
                 GL_UNSIGNED_BYTE, image);
             stbi_image_free(image);
         }
-        // mipmaps: the fog and the wet ground read a blurred level of the sky
-        glGenerateMipmap(GL_TEXTURE_CUBE_MAP);
+        glGenerateMipmap(GL_TEXTURE_CUBE_MAP);   // blurred levels, read by the fog and the wet ground
         glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
         glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);

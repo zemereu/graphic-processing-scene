@@ -1,19 +1,15 @@
 #version 410 core
 
-// visible light in the air (volumetric light): along each pixel's view ray, from the camera to the first surface,
-// the light that the air scatters towards the camera is added up step by step (ray marching). The floodlights give
-// cones of light (with their own shadows: the parts of the cone hidden from the lamp stay dark), the street lamps a
-// glow around their bulbs. More with fog, rain or snow in the air.
+// visible light in the air (volumetric light)
 in vec2 texCoords;
 out vec4 fColor;
 
 uniform sampler2D depthTexture;
 uniform mat4 invProjection;
 uniform mat4 invView;
-uniform float density;          // how much light the air scatters (per meter)
-uniform float maxDistance;      // meters marched at most
+uniform float density;
+uniform float maxDistance;
 uniform int steps;
-// floodlights (as in basic.frag)
 uniform int numSpotLights;
 uniform vec3 spotLightPos[4];
 uniform vec3 spotLightDir[4];
@@ -23,7 +19,6 @@ uniform float spotOuterCutOff;
 uniform sampler2DArray spotShadowMaps;
 uniform mat4 spotLightSpace[4];
 uniform vec2 spotShadowNearFar;
-// street lamps
 uniform int numPointLights;
 uniform vec3 pointLightPos[16];
 uniform vec3 pointLightColor;
@@ -34,7 +29,6 @@ float linearDepth(float d)
     return n * f / (f - d * (f - n));
 }
 
-// is the point lit by floodlight i (not hidden behind something)?
 float spotVisible(int i, vec3 p)
 {
     vec4 l = spotLightSpace[i] * vec4(p, 1.0f);
@@ -45,8 +39,6 @@ float spotVisible(int i, vec3 p)
     return linearDepth(c.z) - 0.3f > closest ? 0.0f : 1.0f;
 }
 
-// Henyey-Greenstein phase function: how much light is scattered by an angle (cosTheta: between the light's direction
-// and the direction towards the camera); g > 0 = mostly forward, so a beam is brighter when you look towards the lamp
 float phase(float cosTheta)
 {
     const float g = 0.35f;
@@ -65,7 +57,6 @@ void main()
     float rayLength = min(length(ray), maxDistance);
     vec3 dir = normalize(ray);
 
-    // a different starting offset for neighbouring pixels: the step pattern turns into fine noise (blurred after)
     float jitter = fract(52.9829189f * fract(dot(gl_FragCoord.xy, vec2(0.06711056f, 0.00583715f))));
     float stepLength = rayLength / float(steps);
     vec3 light = vec3(0.0f);
@@ -83,7 +74,7 @@ void main()
         for (int i = 0; i < numPointLights; i++) {
             vec3 toPoint = p - pointLightPos[i];
             float d2 = dot(toPoint, toPoint);
-            if (d2 > 400.0f) continue;   // a lamp's glow only reaches a few meters
+            if (d2 > 400.0f) continue;
             light += pointLightColor * 0.25f / (1.0f + 0.6f * d2) * phase(dot(normalize(toPoint), -dir));
         }
     }

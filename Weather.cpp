@@ -5,7 +5,7 @@
 
 const int RAIN_DROPS = 20000;
 const float RAIN_FALL_SPEED = 25.0f;   // meters per second
-const float RAIN_AREA_SIZE = 80.0f;    // the rain box around the camera, meters
+const float RAIN_AREA_SIZE = 80.0f;   // the rain box around the camera, meters
 const float RAIN_AREA_HEIGHT = 40.0f;
 const float RAIN_DROP_LENGTH = 0.8f;
 bool rainEnabled = false;
@@ -15,10 +15,10 @@ float snowCover = 0.0f;
 bool lightningEnabled = true;
 glm::vec3 flashDirection(0.0f, 1.0f, 0.0f);
 glm::vec3 flashColor(0.0f);
-float nextStrike = 3.0f;         // seconds until the next lightning
-float sinceStrike = 1000.0f;     // seconds since the last one
+float nextStrike = 3.0f;
+float sinceStrike = 1000.0f;
 std::mt19937 lightningRng(7);
-float windSpeed = 6.0f;        // meters per second
+float windSpeed = 6.0f;   // meters per second
 float windDirection = 30.0f;   // degrees, 0 = blowing towards +X
 gps::Shader rainShader;
 GLuint rainVAO, rainVBO;
@@ -32,7 +32,6 @@ glm::vec2 windVelocity() {
 }
 
 void initRain() {
-    // each drop: 2 vertices with the same random seed, w = 0 (bottom) / 1 (top)
     std::mt19937 rng(42);
     std::uniform_real_distribution<float> random01(0.0f, 1.0f);
     std::vector<glm::vec4> vertices;
@@ -52,7 +51,6 @@ void initRain() {
     glBindVertexArray(0);
 }
 
-// brightness of a flash t seconds after the strike: three quick flickers, each fading fast
 float flashIntensity(float t) {
     float f = exp(-t / 0.05f);
     if (t > 0.12f) f += 0.6f * exp(-(t - 0.12f) / 0.06f);
@@ -61,13 +59,11 @@ float flashIntensity(float t) {
 }
 
 void updateWeather() {
-    // wet ground
     if (rainEnabled) {
         wetness = glm::min(wetness + deltaTime / WETTING_TIME, 1.0f);
     } else {
         wetness = glm::max(wetness - deltaTime / DRYING_TIME, 0.0f);
     }
-    // snow cover
     if (snowEnabled) {
         snowCover = glm::min(snowCover + deltaTime / SNOW_COVER_TIME, 1.0f);
     } else {
@@ -77,7 +73,6 @@ void updateWeather() {
     myBasicShader.setFloat("wetness", wetness);
     myBasicShader.setFloat("snowCover", snowCover);
 
-    // lightning: a random delay until the next strike, then a random spot in the sky
     std::uniform_real_distribution<float> random01(0.0f, 1.0f);
     sinceStrike += deltaTime;
     if (rainEnabled && lightningEnabled) {
@@ -110,9 +105,8 @@ void renderRain() {
     rainShader.useShaderProgram();
     glm::vec3 cameraPos = cameraPosition();
     glm::vec2 wind = windVelocity();
-    // drops reflect the sky: lighter by day, dim at night
     glm::vec4 color = nightMode ? glm::vec4(0.45f, 0.5f, 0.6f, 0.35f) : glm::vec4(0.8f, 0.85f, 0.9f, 0.45f);
-    if (snow) {   // white flakes, lit by the day / the street lamps at night
+    if (snow) {
         color = nightMode ? glm::vec4(0.55f, 0.57f, 0.62f, 0.8f) : glm::vec4(0.95f, 0.96f, 1.0f, 0.9f);
     }
 
@@ -128,14 +122,12 @@ void renderRain() {
     rainShader.setFloat("dropLength", RAIN_DROP_LENGTH);
     rainShader.setVec4("rainColor", color);
 
-    // transparent: blend over the scene, test against its depth (no rain inside buildings),
-    // but don't write depth, so drops never hide each other
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glDepthMask(GL_FALSE);
+    glDepthMask(GL_FALSE);   // tested against the scene's depth, but drops don't hide each other
     glBindVertexArray(rainVAO);
     if (snow) {
-        glEnable(GL_PROGRAM_POINT_SIZE);   // the vertex shader sets the size of each flake
+        glEnable(GL_PROGRAM_POINT_SIZE);   // the vertex shader sets each flake's size
         glDrawArrays(GL_POINTS, 0, RAIN_DROPS * 2);
         glDisable(GL_PROGRAM_POINT_SIZE);
     } else {

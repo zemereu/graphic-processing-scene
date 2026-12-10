@@ -4,13 +4,13 @@
 layout(location=0) in vec3 vPosition;
 layout(location=2) in vec2 vTexCoords;
 
-out vec2 fTexCoords;   // only needed for the alpha test of the foliage
-out vec3 fWorld;       // for the fading out with the distance from the camera
+out vec2 fTexCoords;
+out vec3 fWorld;
 
 uniform mat4 lightSpaceTrMatrix;
 uniform mat4 model;
 
-#include "common/wind.glsl"   // (the same as basic.vert, so the shadows sway too)
+#include "common/wind.glsl"
 
 void main()
 {
