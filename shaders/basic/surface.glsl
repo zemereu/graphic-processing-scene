@@ -47,8 +47,10 @@ bool ditheredOut()
 {
     float threshold = bayer4(gl_FragCoord.xy);
     if (fadeRange.y > 0.0f) {
-        float keep = 1.0f - clamp((length(fPosEye) - fadeRange.x) / (fadeRange.y - fadeRange.x), 0.0f, 1.0f);
-        if (threshold >= keep) return true;
+        // x < y: fades out between x and y; x > y: fades in (the billboard trees behind the 3D ones),
+        // keeping exactly the pixels the fading out drops
+        float t = clamp((length(fPosEye) - min(fadeRange.x, fadeRange.y)) / abs(fadeRange.y - fadeRange.x), 0.0f, 1.0f);
+        if (fadeRange.x < fadeRange.y ? threshold >= 1.0f - t : threshold < 1.0f - t) return true;
     }
     return ditherKeep < 1.0f && (ditherInvert ? 1.0f - threshold : threshold) >= ditherKeep;
 }

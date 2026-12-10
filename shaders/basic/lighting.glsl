@@ -16,12 +16,12 @@ const float ambientStrength = 0.2f;
 const float SKY_AMBIENT = 0.5f;
 const float specularStrength = 0.5f;
 const float shininess = 32.0f;
-// point light attenuation, range ~50 m (Lab 8)
+// point light attenuation (Lab 8): street lamps reach ~70 m, floodlights ~300 m
 const float constantAtt = 1.0f;
-const float linearAtt = 0.09f;
-const float quadraticAtt = 0.032f;
-const float spotLinearAtt = 0.027f;
-const float spotQuadraticAtt = 0.0028f;
+const float linearAtt = 0.06f;
+const float quadraticAtt = 0.018f;
+const float spotLinearAtt = 0.016f;
+const float spotQuadraticAtt = 0.0009f;
 
 #include "shadows.glsl"
 
@@ -52,7 +52,8 @@ void addLights()
     ambient += SKY_AMBIENT * mix(groundBounce, skyAbove, 0.5f + 0.5f * normalWorld.y);
 
     vec3 dirLightEye = normalize((view * vec4(lightDir, 0.0f)).xyz);
-    addLight(dirLightEye, lightColor, 1.0f, computeShadow(dirLightEye), 0.35f);
+    float sunShadow = 1.0f - (1.0f - computeShadow(dirLightEye)) * (1.0f - cloudShadow(worldPos, lightDir));
+    addLight(dirLightEye, lightColor, 1.0f, sunShadow, 0.35f);
 
     if (dot(flashColor, flashColor) > 0.0f) {
         addLight(normalize((view * vec4(flashDirection, 0.0f)).xyz), flashColor, 1.0f, 0.0f, 1.0f);

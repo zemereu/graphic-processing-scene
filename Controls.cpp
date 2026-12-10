@@ -1,4 +1,5 @@
 #include "Controls.hpp"
+#include "Screenshot.hpp"
 #include "Collision.hpp"
 #include "Tour.hpp"
 #include "UI.hpp"
@@ -41,6 +42,7 @@ void keyboardCallback(GLFWwindow* window, int key, int scancode, int action, int
     if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS) { glfwSetWindowShouldClose(window, GL_TRUE); }
     if (!sceneReady) return;
     if (key == GLFW_KEY_F11 && action == GLFW_PRESS) { myWindow.toggleFullscreen(); return; }
+    if (key == GLFW_KEY_F2 && action == GLFW_PRESS) { screenshotRequested = true; return; }   // not F12: Windows keeps it for the debugger
 
     if (key == GLFW_KEY_M && action == GLFW_PRESS) {
         if (glfwGetInputMode(window, GLFW_CURSOR) == GLFW_CURSOR_DISABLED)

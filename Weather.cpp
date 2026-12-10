@@ -23,6 +23,15 @@ float windDirection = 30.0f;   // degrees, 0 = blowing towards +X
 gps::Shader rainShader;
 GLuint rainVAO, rainVBO;
 
+bool cloudShadowsEnabled = true;
+glm::vec2 cloudOffset(0.0f);
+bool volumetricCloudsEnabled = true;
+
+// no separate cloud shadows in rain or snow: the whole sky is overcast then
+float cloudCover() {
+    return (cloudShadowsEnabled && !rainEnabled && !snowEnabled) ? CLOUD_SHADOW_STRENGTH : 0.0f;
+}
+
 glm::vec2 windDirectionVector() {
     return glm::vec2(cos(glm::radians(windDirection)), sin(glm::radians(windDirection)));
 }
@@ -72,6 +81,9 @@ void updateWeather() {
     myBasicShader.useShaderProgram();
     myBasicShader.setFloat("wetness", wetness);
     myBasicShader.setFloat("snowCover", snowCover);
+    cloudOffset += windVelocity() * CLOUD_DRIFT * deltaTime;
+    myBasicShader.setVec2("cloudOffset", cloudOffset);
+    myBasicShader.setFloat("cloudCover", cloudCover());
 
     std::uniform_real_distribution<float> random01(0.0f, 1.0f);
     sinceStrike += deltaTime;

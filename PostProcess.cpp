@@ -3,6 +3,7 @@
 #include "Lighting.hpp"
 #include "Weather.hpp"
 #include "Tour.hpp"
+#include "Profiler.hpp"
 
 #include <random>
 #include <cmath>
@@ -245,14 +246,14 @@ void renderPostProcess() {
     glViewport(0, 0, glm::max(sceneWidth / 2, 1), glm::max(sceneHeight / 2, 1));
 
     bool active = postProcessActive();
-    if (active && ssaoEnabled) renderSSAO();
+    if (active && ssaoEnabled) { gpuMark(PASS_SSAO); renderSSAO(); }
     glm::vec2 sunPos(0.5f);
     godRaysIntensity = (active && godRaysEnabled) ? sunOnScreen(sunPos) : 0.0f;
-    if (godRaysIntensity > 0.0f) renderGodRays(godRaysIntensity, sunPos);
+    if (godRaysIntensity > 0.0f) { gpuMark(PASS_GOD_RAYS); renderGodRays(godRaysIntensity, sunPos); }
     lightBeamsDrawn = active && lightBeamsEnabled && (floodlightsOn || nightMode);
-    if (lightBeamsDrawn) renderLightBeams();
-    if (active && bloomEnabled) renderBloom();
-    if (active && autoExposureEnabled) renderExposure();
+    if (lightBeamsDrawn) { gpuMark(PASS_LIGHT_BEAMS); renderLightBeams(); }
+    if (active && bloomEnabled) { gpuMark(PASS_BLOOM); renderBloom(); }
+    if (active && autoExposureEnabled) { gpuMark(PASS_EXPOSURE); renderExposure(); }
 
     glActiveTexture(GL_TEXTURE0);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);

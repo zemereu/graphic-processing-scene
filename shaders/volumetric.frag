@@ -68,7 +68,7 @@ void main()
             vec3 l = toPoint / dist;
             float cone = clamp((dot(l, spotLightDir[i]) - spotOuterCutOff) / (spotCutOff - spotOuterCutOff), 0.0f, 1.0f);
             if (cone <= 0.0f) continue;
-            float att = 1.0f / (1.0f + 0.027f * dist + 0.0028f * dist * dist);
+            float att = 1.0f / (1.0f + 0.016f * dist + 0.0009f * dist * dist);   // as in lighting.glsl
             light += spotLightColor * cone * att * phase(dot(l, -dir)) * spotVisible(i, p);
         }
         for (int i = 0; i < numPointLights; i++) {

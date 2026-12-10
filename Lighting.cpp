@@ -169,6 +169,10 @@ void renderSkybox() {
     skyboxShader.useShaderProgram();
     skyboxShader.setFloat("fogDensity", fogEnabled ? fogDensity : 0.0f);
     setSkyUniforms(skyboxShader);
+    skyboxShader.setVec3("cameraPos", cameraPosition());
+    skyboxShader.setVec2("cloudOffset", cloudOffset);
+    skyboxShader.setFloat("cloudCover", cloudCover());
+    skyboxShader.setInt("volumetricClouds", volumetricCloudsEnabled && !reflectionPass);   // the reflection: flat, cheaper
     daySky.Draw(skyboxShader, view, projection);
     applyViewMode();
 }

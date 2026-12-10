@@ -193,6 +193,7 @@ namespace gps {
 				mesh.glass = name.find("glass") != std::string::npos;   // every model names its glass material "Glass"
 				mesh.grass = name.find("grass") != std::string::npos;
 				mesh.paint = name.size() >= 5 && name.compare(name.size() - 5, 5, "paint") == 0;
+				mesh.interior = name == "windowlit";
 				if (name == "gasphalt" || name == "groad" || name == "roadpaint") mesh.ground = 1;
 				else if (name == "pconcrete" || name == "psquare" || name == "phex" || name == "ppatterned" ||
 				         name.compare(0, 6, "pcobbl") == 0) mesh.ground = 2;
@@ -261,6 +262,7 @@ namespace gps {
 			mesh.grass = src.grass;
 			mesh.ground = src.ground;
 			mesh.paint = src.paint;
+			mesh.interior = src.interior;
 			meshes.push_back(mesh);
 		}
 	}

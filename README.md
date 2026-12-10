@@ -14,7 +14,7 @@ A brutalist / Soviet-era city and landscape rendered in real time with OpenGL 4.
 - **Lighting:** Blinn-Phong with directional (sun / moon), point (street lamps) and spot lights (floodlights), emissive windows and lamps, normal maps, Fresnel reflections on glass, water and wet ground
 - **Shadows:** cascaded shadow maps (3 cascades) for the sun / moon, perspective shadow maps for the floodlights, PCF
 - **Sky and time:** cubemap skybox blended between day and night, a sun that moves with the hour, windows that light up group by group in the evening
-- **Weather:** rain and snow as GPU particles, wet surfaces and puddles, snow cover, lightning, wind that moves trees, grass, flags, smoke and rain; three fog modes
+- **Weather:** rain and snow as GPU particles, wet surfaces and puddles, snow cover, lightning, wind that moves trees, grass, flags, smoke and rain; volumetric clouds (ray marched) that drift with the wind and cast their shadows on the town; three fog modes
 - **Post-processing (HDR):** SSAO, god rays, volumetric light in the fog, bloom, auto exposure, ACES tone mapping, MSAA, a "Russian winter" color grade
 - **Scene:** instanced grass, flowers and birds (boids), traffic on a lane graph, trolleybuses, walking pedestrians, hierarchical animations (Ferris wheel, revolving restaurant)
 - **Performance:** frustum culling, near-to-far sorting, level of detail with dithered crossfade, merged meshes for the town's trees and details, quality presets
@@ -37,6 +37,7 @@ A brutalist / Soviet-era city and landscape rendered in real time with OpenGL 4.
 | O, B | shadows, antialiasing |
 | C, V | collisions, traffic |
 | Arrows, Q / E, Z / X, R | move, rotate, scale, reset Palatul Telefoanelor |
+| F2 | screenshot, saved in `screenshots/` |
 | F11, Esc | fullscreen, quit |
 
 ## Building

@@ -19,6 +19,14 @@ const float SNOW_COVER_TIME = 40.0f;   // seconds
 const float SNOW_MELT_TIME = 90.0f;
 const float SNOW_FALL_SPEED = 1.5f;   // meters per second
 
+// clouds that drift with the wind, in the sky and as shadows on the town (shaders/common/clouds.glsl)
+extern bool cloudShadowsEnabled;
+extern glm::vec2 cloudOffset;
+extern bool volumetricCloudsEnabled;   // ray marched clouds in the sky (High); flat ones otherwise
+const float CLOUD_SHADOW_STRENGTH = 0.65f;   // how much of the sunlight a cloud takes away
+const float CLOUD_DRIFT = 4.0f;              // the clouds move this many times faster than the wind on the ground
+float cloudCover();
+
 extern bool lightningEnabled;
 extern glm::vec3 flashDirection;
 extern glm::vec3 flashColor;

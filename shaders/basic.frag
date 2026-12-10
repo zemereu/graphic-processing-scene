@@ -23,6 +23,7 @@ uniform bool flatShading;
 #include "common/fog.glsl"
 #include "common/sky.glsl"
 #include "common/noise.glsl"
+#include "common/clouds.glsl"
 
 const float EMISSIVE_INTENSITY = 2.5f;
 
@@ -35,6 +36,7 @@ vec3 viewDir;
 #include "basic/lighting.glsl"
 #include "basic/weather.glsl"
 #include "basic/water.glsl"
+#include "basic/interior.glsl"
 
 void main()
 {
@@ -84,6 +86,7 @@ void main()
         float w = 0.3f + 0.3f * smoothstep(30.0f, 400.0f, length(fPosEye));
         texColor = mix(texColor, macro, w);
     }
+    if (interior) texColor = interiorColor(fTexCoords, texColor);
     vec3 specColor = texture(specularTexture, fTexCoords).rgb;
     weatherColors(texColor, specColor);
     vec3 lit = (ambient + diffuse) * texColor;

@@ -74,7 +74,7 @@ extern gps::Model3D pedestrianBodies[PEDESTRIAN_KINDS], pedestrianThigh, pedestr
 extern std::vector<Walk> walks;
 extern std::vector<Pedestrian> pedestrians;
 const int PEDESTRIANS = 150;
-const float PEDESTRIAN_DISTANCE = 140.0f;   // meters: not drawn further away (tiny)
+const float PEDESTRIAN_DISTANCE = 220.0f;   // meters: not drawn further away (tiny)
 
 void loadWalks(const char* path);
 void initPedestrians();

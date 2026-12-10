@@ -14,8 +14,9 @@ void main()
         ivec2 p = ivec2(gl_FragCoord.xy) & 3;
         int m[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
         float threshold = (float(m[p.y * 4 + p.x]) + 0.5f) / 16.0f;
-        float keep = 1.0f - clamp((distance(fWorld, fadeCenter) - fadeRange.x) / (fadeRange.y - fadeRange.x), 0.0f, 1.0f);
-        if (threshold >= keep) discard;
+        float t = clamp((distance(fWorld, fadeCenter) - min(fadeRange.x, fadeRange.y)) / abs(fadeRange.y - fadeRange.x),
+                        0.0f, 1.0f);
+        if (fadeRange.x < fadeRange.y ? threshold >= 1.0f - t : threshold < 1.0f - t) discard;   // x > y: fades in
     }
     float mipLevel = max(textureQueryLod(diffuseTexture, fTexCoords).x, 0.0f);
     if (texture(diffuseTexture, fTexCoords).a * (1.0f + 0.25f * mipLevel) < 0.5f) {

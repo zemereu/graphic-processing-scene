@@ -31,6 +31,15 @@ vec3 skyColor(vec3 dir, float lod)
 // fog color: the sky just above the horizon, blurred
 vec3 hazeColor(vec3 dir)
 {
-    vec2 h = dot(dir.xz, dir.xz) > 1e-6f ? normalize(dir.xz) : vec2(0.0f, 1.0f);
-    return skyColor(vec3(h.x, 0.06f, h.y), 5.0f);
+    float flatness = length(dir.xz);
+    vec2 h = flatness > 1e-4f ? dir.xz / flatness : vec2(0.0f, 1.0f);
+    vec3 color = skyColor(vec3(h.x, 0.06f, h.y), 5.0f);
+    // looking almost straight down (or up) the horizontal direction swings wildly between neighbouring
+    // pixels: blend into the average color of the horizon there
+    if (flatness < 0.35f) {
+        vec3 average = 0.25f * (skyColor(vec3(1.0f, 0.06f, 0.0f), 5.0f) + skyColor(vec3(-1.0f, 0.06f, 0.0f), 5.0f) +
+                                skyColor(vec3(0.0f, 0.06f, 1.0f), 5.0f) + skyColor(vec3(0.0f, 0.06f, -1.0f), 5.0f));
+        color = mix(average, color, smoothstep(0.0f, 0.35f, flatness));
+    }
+    return color;
 }

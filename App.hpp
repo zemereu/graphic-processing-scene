@@ -24,8 +24,11 @@ extern glm::mat4 view;
 extern glm::mat4 projection;
 // the perspective projection
 const float FIELD_OF_VIEW = 45.0f;
-const float NEAR_PLANE = 0.5f;   // meters
-const float FAR_PLANE = 3000.0f;
+const float NEAR_PLANE = 0.5f;   // meters, on the ground
+const float FAR_PLANE = 4000.0f;
+const float NEAR_PER_HEIGHT = 0.02f;   // higher up the near plane moves out: 8 m at 400 m above the ground
+const float MAX_NEAR_PLANE = 10.0f;
+extern float nearPlane;
 void uploadProjection(int width, int height);
 
 extern gps::Camera myCamera;

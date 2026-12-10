@@ -31,7 +31,7 @@ extern const VehicleType VEHICLES[VEHICLE_TYPES];
 extern gps::Model3D vehicleModels[VEHICLE_TYPES];
 extern gps::Model3D vehicleLights[VEHICLE_TYPES];
 glm::vec3 vehiclePaint(unsigned int seed);
-const float VEHICLE_DISTANCE = 600.0f;   // meters: further away the vehicles are not drawn
+const float VEHICLE_DISTANCE = 900.0f;   // meters: further away the vehicles are not drawn
 
 extern gps::Model3D motherland, romanita, powerPlant, duga, pripyatBlocks;
 extern gps::Model3D motherlandLod, powerPlantLod, dugaLod, pripyatBlocksLod;
@@ -46,6 +46,7 @@ extern gps::Model3D treeModels[TREE_SPECIES_COUNT];
 struct NearTree {
     int species;
     glm::mat4 model;
+    bool forest = false;   // stands where a billboard tree of trees.obj is (trees_forest.txt)
 };
 extern std::vector<NearTree> nearTrees;
 struct CityProp {
@@ -56,9 +57,9 @@ struct CityProp {
 extern std::vector<CityProp> cityProps_;
 extern gps::Model3D detailObjects, detailDecals;
 extern std::vector<gps::BoundingBox> detailObjectBounds, detailDecalBounds;
-const float DETAIL_DISTANCE = 350.0f;   // meters: small things further away are not drawn
-const float DETAIL_SHADOW_DISTANCE = 160.0f;
-const float DECAL_DISTANCE = 140.0f;
+const float DETAIL_DISTANCE = 500.0f;   // meters: small things further away are not drawn
+const float DETAIL_SHADOW_DISTANCE = 260.0f;
+const float DECAL_DISTANCE = 220.0f;
 
 // where a landmark stands (models/layout.txt)
 struct Placement {

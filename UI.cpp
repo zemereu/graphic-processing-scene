@@ -11,6 +11,8 @@
 #include "Birds.hpp"
 #include "Sound.hpp"
 #include "PostProcess.hpp"
+#include "Profiler.hpp"
+#include "Screenshot.hpp"
 #include "imgui/imgui.h"
 #include "imgui/imgui_impl_glfw.h"
 #include "imgui/imgui_impl_opengl3.h"
@@ -136,6 +138,10 @@ static void uiEffects() {
     ImGui::Checkbox("Water reflections", &reflectionsEnabled);
     ImGui::SameLine();
     ImGui::Checkbox("Auto exposure", &autoExposureEnabled);
+    ImGui::SameLine();
+    ImGui::Checkbox("Clouds", &cloudShadowsEnabled);
+    ImGui::SameLine();
+    ImGui::Checkbox("Volumetric", &volumetricCloudsEnabled);
     if (ImGui::Checkbox("Antialiasing (MSAA 4x)", &antialiasingEnabled)) {
         createSceneFramebuffers(sceneWidth, sceneHeight);
     }
@@ -179,6 +185,7 @@ static void uiKeyMap() {
             keyRow("O", "Shadows on / off");
             keyRow("G", "Graphics: high / medium / low");
             keyRow("F11", "Full screen / window");
+            keyRow("F2", "Screenshot (screenshots/)");
             keyRow("B", "Antialiasing on / off");
             keyRow("V", "Traffic on / off");
             keyRow("T", "Start / stop camera tour");
@@ -187,6 +194,26 @@ static void uiKeyMap() {
             keyRow("Esc", "Exit");
             ImGui::EndTable();
         }
+    }
+}
+
+// GPU time per pass, measured only while this section is open
+static void uiProfiler() {
+    profilerEnabled = ImGui::CollapsingHeader("Profiler");
+    if (!profilerEnabled) return;
+    ImGui::Text("GPU %.2f ms   CPU %.2f ms", gpuFrameMs, cpuFrameMs);
+    if (ImGui::BeginTable("profiler", 2, ImGuiTableFlags_SizingFixedFit)) {
+        float scale = glm::max(gpuFrameMs, 1.0f);
+        for (int p = 0; p < GPU_PASS_COUNT; p++) {
+            if (gpuPassMs[p] < 0.005f) continue;   // the passes that are switched off
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn(); ImGui::TextUnformatted(GPU_PASS_NAMES[p]);
+            ImGui::TableNextColumn();
+            char label[16];
+            snprintf(label, sizeof(label), "%.2f ms", gpuPassMs[p]);
+            ImGui::ProgressBar(gpuPassMs[p] / scale, ImVec2(160.0f, 0.0f), label);
+        }
+        ImGui::EndTable();
     }
 }
 
@@ -218,6 +245,7 @@ void renderUI() {
     ImGui_ImplGlfw_NewFrame();
     ImGui::NewFrame();
 
+    if (!showUI) profilerEnabled = false;
     if (showUI) {
         ImGui::SetNextWindowPos(ImVec2(10.0f, 10.0f), ImGuiCond_Always);
         ImGui::SetNextWindowBgAlpha(0.7f);
@@ -230,10 +258,19 @@ void renderUI() {
         uiScene();
         uiEffects();
         uiTours();
+        uiProfiler();
         uiKeyMap();
         ImGui::TextDisabled(cursorFree ? "Press M to control the camera" : "Press M to use the buttons");
         ImGui::End();
         if (showShadowMap && shadowsEnabled) uiShadowCascades();
+    }
+    if (glfwGetTime() - lastScreenshotTime < 2.5) {   // a short note that the screenshot was saved
+        ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y - 20.0f), ImGuiCond_Always, ImVec2(0.5f, 1.0f));
+        ImGui::SetNextWindowBgAlpha(0.7f);
+        ImGui::Begin("screenshot", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+            ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing);
+        ImGui::Text("Saved %s", lastScreenshot.c_str());
+        ImGui::End();
     }
 
     ImGui::Render();

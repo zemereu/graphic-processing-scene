@@ -86,8 +86,10 @@ void uploadView() {
     myBasicShader.setMat4("view", view);
 }
 
+float nearPlane = NEAR_PLANE;
+
 void uploadProjection(int width, int height) {
-    projection = glm::perspective(glm::radians(FIELD_OF_VIEW), (float)width / (float)height, NEAR_PLANE, FAR_PLANE);
+    projection = glm::perspective(glm::radians(FIELD_OF_VIEW), (float)width / (float)height, nearPlane, FAR_PLANE);
     myBasicShader.useShaderProgram();
     myBasicShader.setMat4("projection", projection);
 }

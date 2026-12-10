@@ -153,7 +153,9 @@
     <ClCompile Include="miniaudio.cpp" />
     <ClCompile Include="Model3D.cpp" />
     <ClCompile Include="PostProcess.cpp" />
+    <ClCompile Include="Profiler.cpp" />
     <ClCompile Include="Renderer.cpp" />
+    <ClCompile Include="Screenshot.cpp" />
     <ClCompile Include="Scene.cpp" />
     <ClCompile Include="Shader.cpp" />
     <ClCompile Include="SkyBox.cpp" />
@@ -188,13 +190,16 @@
     <ClInclude Include="miniaudio.h" />
     <ClInclude Include="Model3D.hpp" />
     <ClInclude Include="PostProcess.hpp" />
+    <ClInclude Include="Profiler.hpp" />
     <ClInclude Include="Renderer.hpp" />
+    <ClInclude Include="Screenshot.hpp" />
     <ClInclude Include="Scene.hpp" />
     <ClInclude Include="Shader.hpp" />
     <ClInclude Include="SkyBox.hpp" />
     <ClInclude Include="Smoke.hpp" />
     <ClInclude Include="Sound.hpp" />
     <ClInclude Include="stb_image.h" />
+    <ClInclude Include="stb_image_write.h" />
     <ClInclude Include="tiny_obj_loader.h" />
     <ClInclude Include="Tour.hpp" />
     <ClInclude Include="Traffic.hpp" />

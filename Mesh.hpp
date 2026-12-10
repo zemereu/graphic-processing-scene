@@ -55,6 +55,7 @@ namespace gps {
         bool grass = false;
         int ground = 0;
         bool paint = false;
+        bool interior = false;   // a lit window: a room drawn behind it (interior mapping)
 
 	    Mesh(std::vector<Vertex> vertices, std::vector<GLuint> indices, std::vector<Texture> textures);
 

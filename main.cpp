@@ -13,6 +13,8 @@
 #include "Collision.hpp"
 #include "Tour.hpp"
 #include "UI.hpp"
+#include "Profiler.hpp"
+#include "Screenshot.hpp"
 
 #ifdef _WIN32
 extern "C" {
@@ -80,6 +82,7 @@ int main(int argc, const char* argv[]) {
         double now = glfwGetTime();
         deltaTime = (float)(now - lastFrameTime);
         lastFrameTime = now;
+        profilerBeginFrame();
 
         processMovement();
         updateTour();
@@ -92,7 +95,10 @@ int main(int argc, const char* argv[]) {
         updatePedestrians();
         updateSound();
         renderFrame();
+        saveScreenshotIfRequested();
+        gpuMark(PASS_UI);
         renderUI();
+        profilerEndFrame();
 
         glfwPollEvents();
         glfwSwapBuffers(myWindow.getWindow());

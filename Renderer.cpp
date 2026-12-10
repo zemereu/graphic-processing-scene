@@ -1,6 +1,7 @@
 #include "Renderer.hpp"
 #include <unordered_map>
 #include "Scene.hpp"
+#include "Profiler.hpp"
 #include "Traffic.hpp"
 #include "Lighting.hpp"
 #include "Weather.hpp"
@@ -8,6 +9,7 @@
 #include "Smoke.hpp"
 #include "Birds.hpp"
 #include "PostProcess.hpp"
+#include "Collision.hpp"
 
 #include <algorithm>
 #include <cfloat>
@@ -28,12 +30,13 @@ void applyGraphicsQuality() {
     bool msaa = !low;
     ssaoEnabled = high;
     lightBeamsEnabled = high;
+    volumetricCloudsEnabled = high;
     godRaysEnabled = !low;
     bloomEnabled = !low;
     reflectionsEnabled = !low;
     flowersEnabled = !low;
-    grassGrid = high ? 512 : (low ? 256 : 384);
-    tuftGrid = high ? 400 : (low ? 200 : 300);
+    grassGrid = high ? GRASS_GRID : (low ? 256 : 448);
+    tuftGrid = high ? TUFT_GRID : (low ? 200 : 400);
     drawDistanceScale = high ? 1.0f : (low ? 0.5f : 0.75f);
     if (msaa != antialiasingEnabled) {
         antialiasingEnabled = msaa;
@@ -394,13 +397,19 @@ static void queueTerrainAndTrees() {
     if (!depthPass && !reflectionPass) {
         queue(water, identity);
     }
-    queue(trees, identity);
+    // the forest: 3D firs and pines near the camera, the billboards of trees.obj farther away; the billboards
+    // fade in (reversed range) exactly where the 3D trees fade out, pixel for pixel
+    float forestRange = (depthPass ? FOREST_SHADOW_DISTANCE : reflectionPass ? REFLECTION_TREE_DISTANCE : FOREST_DISTANCE)
+                        * drawDistanceScale;
+    if (grassMaskPass) queue(trees, identity);
+    else if (!spotShadowPass) queueFaded(trees, identity, glm::vec2(forestRange, 0.8f * forestRange), glm::vec3(1.0f));
     float treeRange = (depthPass ? TREE_SHADOW_DISTANCE : TREE_DISTANCE) * drawDistanceScale;
     if (!grassMaskPass) renderDetails(yardTrees, yardTreeBounds, reflectionPass ? REFLECTION_TREE_DISTANCE : treeRange, !reflectionPass);
     for (const NearTree& tree : nearTrees) {
+        float range = tree.forest ? forestRange : treeRange;
         float distance = glm::distance(passCamera, glm::vec3(tree.model[3]));
-        if (distance > treeRange) continue;
-        queueFaded(treeModels[tree.species], tree.model, glm::vec2(0.8f * treeRange, treeRange), glm::vec3(1.0f));
+        if (distance > range) continue;
+        queueFaded(treeModels[tree.species], tree.model, glm::vec2(0.8f * range, range), glm::vec3(1.0f));
     }
 }
 
@@ -525,25 +534,45 @@ void renderSceneObjects() {
 }
 
 // one frame: shadow maps -> water reflection -> scene (MSAA) -> resolve -> post-processing -> screen
+// the depth buffer is most precise near the near plane: seen from high up, the roofs, the pitch lines and
+// the paths lie a few centimeters above the surfaces under them and flicker (z-fighting) unless the near
+// plane moves out with the height of the camera (nothing is that close up there)
+static void updateNearPlane() {
+    glm::vec3 camera = cameraPosition();
+    float height = camera.y - groundHeight(camera.x, camera.z);
+    float near = glm::clamp(height * NEAR_PER_HEIGHT, NEAR_PLANE, MAX_NEAR_PLANE);
+    if (fabs(near - nearPlane) < 0.05f * nearPlane) return;
+    nearPlane = near;
+    uploadProjection(sceneWidth, sceneHeight);
+}
+
 void renderFrame() {
     frameTime = (float)glfwGetTime();
+    updateNearPlane();
+    gpuMark(PASS_SHADOWS);
     renderShadowMap();
     renderSpotShadowMaps();
     renderShadowPreview();
+    gpuMark(PASS_REFLECTION);
     renderReflection();
     bindReflection();
+    gpuMark(PASS_SCENE);
     glBindFramebuffer(GL_FRAMEBUFFER, msaaFBO);
     renderScene();
+    gpuMark(PASS_GRASS);
     renderGrass();
+    gpuMark(PASS_SKY_EFFECTS);
     renderSkybox();
     renderBirds();
     renderSmoke();
     renderRain();
+    gpuMark(PASS_RESOLVE);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, msaaFBO);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, resolveFBO);
     glBlitFramebuffer(0, 0, sceneWidth, sceneHeight, 0, 0, sceneWidth, sceneHeight, GL_COLOR_BUFFER_BIT, GL_NEAREST);   // resolve: average the samples of each pixel
     glBlitFramebuffer(0, 0, sceneWidth, sceneHeight, 0, 0, sceneWidth, sceneHeight, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
     renderPostProcess();
+    gpuMark(PASS_TONE_MAP);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     renderScreenQuad();
 }

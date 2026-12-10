@@ -121,7 +121,7 @@ bool loadCityProps(const char* path) {
 }
 
 // one line per tree
-bool loadNearTrees(const char* path) {
+static bool loadNearTrees(const char* path, bool forest) {
     std::ifstream in(path);
     if (!in) {
         std::cerr << "Could not open " << path << std::endl;
@@ -139,12 +139,14 @@ bool loadNearTrees(const char* path) {
                 m = glm::rotate(m, glm::radians(yaw), glm::vec3(0.0f, 1.0f, 0.0f));
                 m = glm::scale(m, glm::vec3(scale));
                 if (i >= FIRST_LEAFY_TREE) leafy.push_back({ &treeModels[i], m });
-                else nearTrees.push_back({ i, m });
+                else nearTrees.push_back({ i, m, forest });
             }
         }
     }
-    yardTrees.BuildMerged(leafy, 150.0f);
-    yardTreeBounds = yardTrees.GetMeshBounds();
+    if (!leafy.empty()) {
+        yardTrees.BuildMerged(leafy, 150.0f);
+        yardTreeBounds = yardTrees.GetMeshBounds();
+    }
     return true;
 }
 
@@ -304,7 +306,8 @@ void initModels() {
         job.first->LoadModel(job.second);
         done += (double)fileSize(job.second) + 1e5;
     }
-    loadNearTrees("models/trees/trees_near.txt");
+    loadNearTrees("models/trees/trees_near.txt", false);
+    loadNearTrees("models/trees/trees_forest.txt", true);
     loadCityProps("models/city/props.txt");
     loadFlags("models/flags/flags.txt");
     loadWalks("models/pedestrians/walks.txt");

@@ -114,6 +114,8 @@ static void setGrassUniforms(gps::Shader& shader, int grid, float spacing) {
     shader.setFloat("snowCover", snowCover);
     shader.setVec3("lightDir", glm::normalize(lightDir));
     shader.setVec3("lightColor", lightColor);
+    shader.setVec2("cloudOffset", cloudOffset);
+    shader.setFloat("cloudCover", cloudCover());
     glm::vec3 ambient = glm::mix(glm::vec3(0.02f, 0.02f, 0.035f), glm::vec3(0.11f, 0.13f, 0.17f), dayFactor);
     shader.setVec3("ambientColor", ambient);
     std::vector<glm::vec3> lamps;

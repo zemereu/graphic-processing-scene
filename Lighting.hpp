@@ -19,7 +19,7 @@ extern bool windowsLit, nightMode, floodlightsOn;
 const glm::vec3 SUN_COLOR(1.0f, 0.97f, 0.92f);
 const glm::vec3 SUNSET_COLOR(1.0f, 0.5f, 0.25f);
 const glm::vec3 MOON_COLOR(0.10f, 0.12f, 0.20f);
-const glm::vec3 LAMP_COLOR(2.0f, 1.5f, 1.0f);
+const glm::vec3 LAMP_COLOR(1.6f, 1.2f, 0.8f);
 const glm::vec3 LAMP_GLOW(1.0f, 0.85f, 0.6f);
 const float LAMP_LIGHT_HEIGHT = 7.3f;
 extern std::vector<glm::vec3> LAMP_POSITIONS;
@@ -29,7 +29,7 @@ struct SpotLight {
     glm::vec3 target;
 };
 extern std::vector<SpotLight> SPOT_LIGHTS;
-const glm::vec3 SPOT_COLOR(5.0f, 5.0f, 5.5f);
+const glm::vec3 SPOT_COLOR(3.75f, 3.75f, 4.1f);   // dimmer at the source, but it reaches farther (lighting.glsl)
 const float SPOT_INNER_ANGLE = 10.0f;   // degrees: full intensity inside
 const float SPOT_OUTER_ANGLE = 15.0f;   // degrees: fades out between inner and outer
 
@@ -62,7 +62,7 @@ void renderSkybox();
 // cascaded shadow mapping (Lab 9) for the sun / moon
 const int SHADOW_CASCADES = 3;
 const int SHADOW_MAP_SIZE = 2048;
-const float CASCADE_SPLITS[SHADOW_CASCADES + 1] = { 0.5f, 30.0f, 130.0f, 600.0f };
+const float CASCADE_SPLITS[SHADOW_CASCADES + 1] = { 0.5f, 40.0f, 180.0f, 1000.0f };
 const float SHADOW_CASTER_RANGE = 1500.0f;
 extern bool shadowsEnabled;
 extern bool showShadowMap;
@@ -79,7 +79,7 @@ const int SHADOW_MAP_TEXTURE_UNIT = 5;
 const int SPOT_SHADOW_MAP_SIZE = 1024;
 const int SPOT_SHADOW_TEXTURE_UNIT = 8;
 const float SPOT_SHADOW_NEAR = 0.5f;   // meters
-const float SPOT_SHADOW_FAR = 250.0f;
+const float SPOT_SHADOW_FAR = 400.0f;
 extern GLuint spotShadowFBO, spotShadowTexture;
 extern glm::mat4 spotLightSpaceMatrices[4];
 
