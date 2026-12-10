@@ -62,6 +62,8 @@ namespace gps {
 
 	    void Draw(const gps::Shader& shader);
 
+	    void setTreeBases(const std::vector<glm::vec4>& bases);
+
     private:
 
         Buffers buffers;

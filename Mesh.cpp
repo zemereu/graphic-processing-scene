@@ -42,6 +42,18 @@ namespace gps {
 
     }
 
+	// merged trees: the base (xyz) and the height (w) of the tree each vertex belongs to, attribute 3 (wind sway)
+	void Mesh::setTreeBases(const std::vector<glm::vec4>& bases) {
+		GLuint vbo;
+		glGenBuffers(1, &vbo);
+		glBindVertexArray(this->buffers.VAO);
+		glBindBuffer(GL_ARRAY_BUFFER, vbo);
+		glBufferData(GL_ARRAY_BUFFER, bases.size() * sizeof(glm::vec4), bases.data(), GL_STATIC_DRAW);
+		glEnableVertexAttribArray(3);
+		glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, sizeof(glm::vec4), (GLvoid*)0);
+		glBindVertexArray(0);
+	}
+
 	void Mesh::setupMesh() {
 		glGenVertexArrays(1, &this->buffers.VAO);
 		glGenBuffers(1, &this->buffers.VBO);

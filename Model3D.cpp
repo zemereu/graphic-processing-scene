@@ -224,27 +224,39 @@ namespace gps {
 
 	// copies of models merged into one mesh per tile and material: far fewer draw calls
 	void Model3D::BuildMerged(const std::vector<std::pair<const Model3D*, glm::mat4>>& copies, float tile) {
-		std::map<std::tuple<int, int, const Model3D*, size_t>, std::pair<std::vector<Vertex>, std::vector<GLuint>>> groups;
+		struct Group { std::vector<Vertex> vertices; std::vector<GLuint> indices; std::vector<glm::vec4> bases; };
+		std::map<std::tuple<int, int, const Model3D*, size_t>, Group> groups;
+		std::map<const Model3D*, float> heights;
 		for (const auto& copy : copies) {
 			const glm::mat4& m = copy.second;
 			glm::mat3 nm = glm::mat3(glm::inverseTranspose(m));
 			int tx = (int)floor(m[3].x / tile), tz = (int)floor(m[3].z / tile);
+			if (!heights.count(copy.first)) {
+				float top = 0.0f;
+				for (const Mesh& mesh : copy.first->meshes)
+					for (const Vertex& v : mesh.vertices) top = glm::max(top, v.Position.y);
+				heights[copy.first] = top;
+			}
+			// the wind needs to know which tree each vertex belongs to: its base and its height (world space)
+			glm::vec4 base(glm::vec3(m[3]), heights[copy.first] * glm::length(glm::vec3(m[1])));
 			for (size_t k = 0; k < copy.first->meshes.size(); k++) {
 				const Mesh& src = copy.first->meshes[k];
-				auto& g = groups[std::make_tuple(tx, tz, copy.first, k)];
-				GLuint base = (GLuint)g.first.size();
+				Group& g = groups[std::make_tuple(tx, tz, copy.first, k)];
+				GLuint first = (GLuint)g.vertices.size();
 				for (Vertex v : src.vertices) {
 					v.Position = glm::vec3(m * glm::vec4(v.Position, 1.0f));
 					v.Normal = glm::normalize(nm * v.Normal);
-					g.first.push_back(v);
+					g.vertices.push_back(v);
+					g.bases.push_back(base);
 				}
-				for (GLuint i : src.indices) g.second.push_back(base + i);
+				for (GLuint i : src.indices) g.indices.push_back(first + i);
 			}
 		}
 		for (auto& g : groups) {
 			const Mesh& src = std::get<2>(g.first)->meshes[std::get<3>(g.first)];
-			if (g.second.second.empty()) continue;
-			Mesh mesh(g.second.first, g.second.second, src.textures);
+			if (g.second.indices.empty()) continue;
+			Mesh mesh(g.second.vertices, g.second.indices, src.textures);
+			mesh.setTreeBases(g.second.bases);
 			mesh.glass = src.glass;
 			mesh.grass = src.grass;
 			mesh.ground = src.ground;

@@ -231,11 +231,18 @@ void setWindSway(gps::Shader& shader, gps::Model3D& object, const glm::mat4& obj
         uniform1f(program, gps::Shader::location(program, "time"), frameTime);
     }
     bool tree = &object >= &treeModels[0] && &object < &treeModels[0] + TREE_SPECIES_COUNT;
+    bool merged = &object == &yardTrees;   // each vertex carries its tree's base and height (BuildMerged)
     float height = tree ? modelBox(object).max.y : 0.0f;
     uniform1f(program, gps::Shader::location(program, "swayHeight"), height);
-    if (!tree) return;
+    uniform1i(program, gps::Shader::location(program, "swayPerVertex"), merged ? 1 : 0);
+    if (!tree && !merged) return;
     glm::vec2 wind = windDirectionVector();
     glm::vec3 windWorld(wind.x, 0.0f, wind.y);
+    if (merged) {
+        shader.setVec3("treeWind", windWorld * (windSpeed * TREE_LEAN));
+        uniform1f(program, gps::Shader::location(program, "time"), frameTime);
+        return;
+    }
     glm::vec3 windModel = glm::normalize(glm::inverse(glm::mat3(objectModel)) * windWorld);
     shader.setVec3("swayWind", windModel * (windSpeed * TREE_LEAN * height));
     glm::vec3 pos = glm::vec3(objectModel[3]);
