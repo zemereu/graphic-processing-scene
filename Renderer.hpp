@@ -41,6 +41,21 @@ void renderSceneObjects();
 void renderScene();
 void renderFrame();
 
+// performance switches (the panel's Performance section, saved in settings.ini)
+extern bool meshCullingEnabled;      // the big models (town, terrain, forest) culled mesh by mesh
+extern bool occlusionCullingEnabled; // tiles hidden behind what is in front of them are skipped
+extern bool shadowCacheEnabled;      // what does not move is drawn into the shadow maps once (Lighting.cpp)
+extern bool instancingEnabled;       // trees, cars, people, lamps: one draw per model
+extern bool smallDetailLodEnabled;   // meshes that would cover a few pixels are skipped
+extern int occludedTiles, testedTiles;
+
+// what a shadow pass draws: everything, only what does not move (into the cache) or only what moves
+enum ShadowContent { SHADOW_ALL = 0, SHADOW_STATIC = 1, SHADOW_DYNAMIC = 2 };
+extern int shadowContent;
+extern bool shadowTreesDynamic;      // the trees sway: in the near cascade they count as moving
+extern bool passCameraOverride;      // the floodlights' shadows: distances measured from the floodlight
+extern glm::vec3 passCameraPosition;
+
 extern bool reflectionsEnabled;
 extern bool reflectionPass;
 const float WATER_LEVEL = -2.0f;

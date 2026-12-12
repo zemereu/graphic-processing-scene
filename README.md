@@ -17,7 +17,7 @@ A brutalist / Soviet-era city and landscape rendered in real time with OpenGL 4.
 - **Weather:** rain and snow as GPU particles, wet surfaces and puddles, snow cover, lightning, wind that moves trees, grass, flags, smoke and rain; volumetric clouds (ray marched) that drift with the wind and cast their shadows on the town; three fog modes
 - **Post-processing (HDR):** SSAO, god rays, volumetric light in the fog, bloom, auto exposure, ACES tone mapping, MSAA, a "Russian winter" color grade
 - **Scene:** instanced grass, flowers and birds (boids), traffic on a lane graph, trolleybuses, walking pedestrians, hierarchical animations (Ferris wheel, revolving restaurant)
-- **Performance:** frustum culling, near-to-far sorting, level of detail with dithered crossfade, merged meshes for the town's trees and details, quality presets
+- **Performance:** frustum culling per mesh, occlusion culling with hardware queries (the town in 60 m tiles), a static shadow cache (sun cascades and floodlights), instancing for trees, cars, people and lamps, small-detail culling, level of detail with dithered crossfade, near-to-far sorting, quality presets; each can be switched off in the panel and measured in the built-in GPU profiler
 - **Camera:** first-person camera with collisions, a Catmull-Rom flight tour and a landmarks tour
 - **UI:** an ImGui panel with every setting
 
@@ -39,6 +39,8 @@ A brutalist / Soviet-era city and landscape rendered in real time with OpenGL 4.
 | Arrows, Q / E, Z / X, R | move, rotate, scale, reset Palatul Telefoanelor |
 | F2 | screenshot, saved in `screenshots/` |
 | F11, Esc | fullscreen, quit |
+
+Settings and the camera position are saved in `settings.ini` next to the exe when the program closes, and restored at the next start; delete the file to go back to the defaults.
 
 ## Building
 

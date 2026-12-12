@@ -61,9 +61,13 @@ namespace gps {
 
 	    Buffers getBuffers();
 
-	    void Draw(const gps::Shader& shader);
+	    void Draw(const gps::Shader& shader, GLsizei instances = 0);
 
 	    void setTreeBases(const std::vector<glm::vec4>& bases);
+
+	    void setInstanceBuffer(GLuint buffer, size_t first);
+
+	    static int drawCalls;   // in this frame, for the profiler
 
     private:
 

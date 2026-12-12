@@ -12,6 +12,8 @@
 #include "Collision.hpp"
 
 #include <algorithm>
+#include <deque>
+#include <glm/gtc/type_ptr.hpp>
 #include <cfloat>
 #include <map>
 
@@ -31,6 +33,7 @@ void applyGraphicsQuality() {
     ssaoEnabled = high;
     lightBeamsEnabled = high;
     volumetricCloudsEnabled = high;
+    invalidateShadowCache();   // the ranges changed
     godRaysEnabled = !low;
     bloomEnabled = !low;
     reflectionsEnabled = !low;
@@ -63,6 +66,8 @@ void initOpenGLState() {
     glPointSize(2.0f);
 }
 
+static void initOcclusionCulling();
+
 void initShaders() {
     screenShader.loadShader(
         "shaders/screen.vert",
@@ -77,6 +82,7 @@ void initShaders() {
     depthMapShader.loadShader(
         "shaders/shadow.vert",
         "shaders/shadow.frag");
+    initOcclusionCulling();
 }
 
 void applyViewMode() {
@@ -241,8 +247,8 @@ void setWindSway(gps::Shader& shader, gps::Model3D& object, const glm::mat4& obj
     if (!tree && !merged) return;
     glm::vec2 wind = windDirectionVector();
     glm::vec3 windWorld(wind.x, 0.0f, wind.y);
+    shader.setVec3("treeWind", windWorld * (windSpeed * TREE_LEAN));   // merged and instanced trees
     if (merged) {
-        shader.setVec3("treeWind", windWorld * (windSpeed * TREE_LEAN));
         uniform1f(program, gps::Shader::location(program, "time"), frameTime);
         return;
     }
@@ -324,27 +330,178 @@ struct DrawItem {
     glm::vec2 fade = glm::vec2(0.0f);
     float dither = 1.0f;
     bool invert = false;
+    const std::vector<bool>* meshes = nullptr;   // only these meshes (the model culled mesh by mesh)
 };
-
-// the town's details: each mesh culled on its own, by distance and by the view volume
-void renderDetails(gps::Model3D& model, const std::vector<gps::BoundingBox>& bounds, float maxDistance,
-    bool fadeOut = true) {
-    glm::mat4 identity(1.0f);
-    glm::vec3 cameraPos = cameraPosition();
-    glm::mat4 clipMatrix = depthPass ? depthPassMatrix : projection * view;
-    static std::vector<bool> visible;
-    visible.assign(bounds.size(), false);
-    bool any = false;
-    for (size_t i = 0; i < bounds.size(); i++) {
-        visible[i] = boxDistance(bounds[i], identity, cameraPos) <= maxDistance && boxVisible(bounds[i], clipMatrix);
-        any = any || visible[i];
-    }
-    glm::vec2 fade = fadeOut ? glm::vec2(0.8f * maxDistance, maxDistance) : glm::vec2(0.0f);
-    if (any) renderObject(model, identity, myBasicShader, glm::vec3(0.0f), &visible, glm::vec3(1.0f), fade);
-}
 
 static std::vector<DrawItem> drawList;
 static glm::vec3 passCamera;
+static bool mainPass = false;   // the camera's own view: not a shadow map, the reflection or the grass map
+
+// ---------------------------------------------------------------------------------------------------------
+// performance (the Performance section of the panel; each one can be measured in the profiler)
+bool meshCullingEnabled = true;
+bool occlusionCullingEnabled = true;
+bool shadowCacheEnabled = true;
+bool instancingEnabled = true;
+bool smallDetailLodEnabled = true;
+int shadowContent = SHADOW_ALL;
+bool shadowTreesDynamic = true;
+bool passCameraOverride = false;
+glm::vec3 passCameraPosition(0.0f);
+int occludedTiles = 0, testedTiles = 0;
+
+// the cached shadow maps hold what does not move; what moves is drawn on top of the copy every frame
+static bool include(bool moves) {
+    return shadowContent == SHADOW_ALL || (shadowContent == SHADOW_DYNAMIC) == moves;
+}
+
+// the bounds of every mesh of a model (an empty mesh gets an inverted box: never drawn)
+static std::map<const gps::Model3D*, std::vector<gps::BoundingBox>> meshBoundsCache;
+static const std::vector<gps::BoundingBox>& meshBounds(gps::Model3D& model) {
+    auto it = meshBoundsCache.find(&model);
+    if (it != meshBoundsCache.end()) return it->second;
+    return meshBoundsCache[&model] = model.GetMeshBounds();
+}
+
+// occlusion culling: the town in tiles of 60 m. After the camera's pass, the box of each tile in view is
+// drawn invisibly against the depth buffer, inside an occlusion query: if no pixel of it passes the depth
+// test, everything in the tile is hidden behind what was drawn in front of it and is skipped in the next
+// frames. The answers are read a frame or two later, when they are ready, so the CPU never waits for the GPU
+const float OCCLUSION_TILE = 60.0f;
+struct OcclusionTile {
+    gps::BoundingBox box;
+    GLuint query = 0;
+    bool pending = false;
+    bool visible = true;
+};
+static std::vector<OcclusionTile> tiles;
+static std::map<const gps::Model3D*, std::vector<int>> meshTile;   // each mesh's tile, -1 = too big for one
+static GLuint boxVAO = 0;
+static gps::Shader occlusionShader;
+
+static void initOcclusionCulling() {
+    occlusionShader.loadShader("shaders/occlusion.vert", "shaders/occlusion.frag");
+    const float corners[] = { 0, 0, 0,  1, 0, 0,  1, 1, 0,  0, 1, 0,  0, 0, 1,  1, 0, 1,  1, 1, 1,  0, 1, 1 };
+    const GLuint faces[] = { 0, 1, 2, 0, 2, 3,  4, 6, 5, 4, 7, 6,  0, 4, 5, 0, 5, 1,
+                             3, 2, 6, 3, 6, 7,  0, 3, 7, 0, 7, 4,  1, 5, 6, 1, 6, 2 };
+    GLuint vbo, ebo;
+    glGenVertexArrays(1, &boxVAO);
+    glBindVertexArray(boxVAO);
+    glGenBuffers(1, &vbo);
+    glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(corners), corners, GL_STATIC_DRAW);
+    glGenBuffers(1, &ebo);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ebo);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(faces), faces, GL_STATIC_DRAW);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), (GLvoid*)0);
+    glBindVertexArray(0);
+
+    std::map<std::pair<int, int>, int> index;
+    for (gps::Model3D* model : { &cityNorth, &citySouth, &cityProps, &cityLights, &detailObjects }) {
+        const std::vector<gps::BoundingBox>& bounds = meshBounds(*model);
+        std::vector<int>& owner = meshTile[model];
+        owner.assign(bounds.size(), -1);
+        for (size_t i = 0; i < bounds.size(); i++) {
+            glm::vec3 size = bounds[i].max - bounds[i].min;
+            if (size.x < 0.0f || size.x > 2.0f * OCCLUSION_TILE || size.z > 2.0f * OCCLUSION_TILE) continue;
+            glm::vec3 center = 0.5f * (bounds[i].min + bounds[i].max);
+            std::pair<int, int> key((int)floor(center.x / OCCLUSION_TILE), (int)floor(center.z / OCCLUSION_TILE));
+            auto it = index.find(key);
+            if (it == index.end()) {
+                it = index.emplace(key, (int)tiles.size()).first;
+                tiles.push_back(OcclusionTile());
+                tiles.back().box = bounds[i];
+                glGenQueries(1, &tiles.back().query);
+            }
+            gps::BoundingBox& box = tiles[it->second].box;
+            box.min = glm::min(box.min, bounds[i].min);
+            box.max = glm::max(box.max, bounds[i].max);
+            owner[i] = it->second;
+        }
+    }
+}
+
+// the answers that arrived since the last frame
+static void readOcclusionResults() {
+    for (OcclusionTile& t : tiles) {
+        if (!t.pending) continue;
+        GLuint available = 0;
+        glGetQueryObjectuiv(t.query, GL_QUERY_RESULT_AVAILABLE, &available);
+        if (!available) continue;
+        GLuint passed = 0;
+        glGetQueryObjectuiv(t.query, GL_QUERY_RESULT, &passed);
+        t.visible = passed != 0;
+        t.pending = false;
+    }
+}
+
+static bool tileVisible(int tile) {
+    return !mainPass || !occlusionCullingEnabled || tile < 0 || tiles[tile].visible;
+}
+
+// after the camera's pass: a query for each tile in view (a tile out of view counts as visible, so it is
+// drawn the moment it comes into view, until its query says otherwise)
+static void testOcclusion() {
+    occludedTiles = testedTiles = 0;
+    glm::mat4 clip = projection * view;
+    occlusionShader.useShaderProgram();
+    GLint mvpLoc = gps::Shader::location(occlusionShader.shaderProgram, "mvp");
+    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+    glDepthMask(GL_FALSE);
+    glDisable(GL_CULL_FACE);
+    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+    glBindVertexArray(boxVAO);
+    for (OcclusionTile& t : tiles) {
+        gps::BoundingBox box{ t.box.min - glm::vec3(1.0f), t.box.max + glm::vec3(1.0f) };
+        if (!boxVisible(box, clip)) { t.visible = true; continue; }
+        glm::vec3 margin(nearPlane + 1.0f);
+        if (glm::all(glm::greaterThan(passCamera, box.min - margin)) && glm::all(glm::lessThan(passCamera, box.max + margin))) {
+            t.visible = true;   // the camera is inside: the box would be cut by the near plane
+            continue;
+        }
+        testedTiles++;
+        if (!t.visible) occludedTiles++;
+        if (t.pending) continue;
+        glm::mat4 mvp = clip * glm::translate(glm::mat4(1.0f), box.min) * glm::scale(glm::mat4(1.0f), box.max - box.min);
+        glUniformMatrix4fv(mvpLoc, 1, GL_FALSE, glm::value_ptr(mvp));
+        glBeginQuery(GL_ANY_SAMPLES_PASSED, t.query);
+        glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_INT, 0);
+        glEndQuery(GL_ANY_SAMPLES_PASSED);
+        t.pending = true;
+    }
+    glBindVertexArray(0);
+    glEnable(GL_CULL_FACE);
+    glDepthMask(GL_TRUE);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    applyViewMode();
+}
+
+// a big model culled mesh by mesh: by distance, by the view volume, the hidden tiles, and (small detail LOD)
+// the meshes so small and far that they would cover a few pixels: farther than 300 times their size
+const float SMALL_DETAIL_FACTOR = 300.0f;
+static std::deque<std::vector<bool>> visibilityPool;   // kept until the pass is drawn
+
+static const std::vector<bool>* cullMeshes(gps::Model3D& model, const glm::mat4& m, float maxDistance, bool smallLod = true) {
+    const std::vector<gps::BoundingBox>& bounds = meshBounds(model);
+    auto owners = meshTile.find(&model);
+    bool tiled = owners != meshTile.end() && m == glm::mat4(1.0f);
+    glm::mat4 clip = (depthPass ? depthPassMatrix : projection * view) * m;
+    visibilityPool.emplace_back(bounds.size(), false);
+    std::vector<bool>& visible = visibilityPool.back();
+    bool any = false;
+    for (size_t i = 0; i < bounds.size(); i++) {
+        glm::vec3 size = bounds[i].max - bounds[i].min;
+        if (size.x < 0.0f) continue;
+        float distance = boxDistance(bounds[i], m, passCamera);
+        if (distance > maxDistance) continue;
+        if (smallLod && smallDetailLodEnabled && distance > SMALL_DETAIL_FACTOR * glm::length(size)) continue;
+        if (tiled && !tileVisible(owners->second[i])) continue;
+        if (!boxVisible(bounds[i], clip)) continue;
+        visible[i] = any = true;
+    }
+    return any ? &visible : nullptr;
+}
 
 static void queue(gps::Model3D& object, const glm::mat4& m, const glm::vec3& emissive = glm::vec3(0.0f),
                   const glm::vec3& paint = glm::vec3(1.0f)) {
@@ -357,19 +514,123 @@ static void queueFaded(gps::Model3D& object, const glm::mat4& m, const glm::vec2
     drawList.push_back(item);
 }
 
+// a big model made of many meshes (the town, the terrain, the billboard forest)
+static void queueMeshes(gps::Model3D& model, const glm::mat4& m, float maxDistance = FLT_MAX,
+                        const glm::vec2& fade = glm::vec2(0.0f), const glm::vec3& emissive = glm::vec3(0.0f)) {
+    DrawItem item{ &model, m, emissive, boxDistance(modelBox(model), m, passCamera), glm::vec3(1.0f) };
+    item.fade = fade;
+    if (meshCullingEnabled && !grassMaskPass) {
+        item.meshes = cullMeshes(model, m, maxDistance, emissive == glm::vec3(0.0f));   // lit windows: points of light far away
+        if (!item.meshes) return;
+    }
+    drawList.push_back(item);
+}
+
+// the town's details and the yard trees: culled mesh by mesh and drawn at once
+static void renderDetails(gps::Model3D& model, float maxDistance, bool fadeOut = true) {
+    glm::mat4 identity(1.0f);
+    const std::vector<bool>* visible = cullMeshes(model, identity, maxDistance);
+    if (!visible) return;
+    glm::vec2 fade = fadeOut ? glm::vec2(0.8f * maxDistance, maxDistance) : glm::vec2(0.0f);
+    renderObject(model, identity, myBasicShader, glm::vec3(0.0f), visible, glm::vec3(1.0f), fade);
+}
+
+// instancing: the objects that repeat (trees, cars, people, lamps, floodlights, gondolas) are drawn with one
+// draw per model, emissive color and fade range, each instance's matrix and paint in a buffer; thousands of
+// draws cost the CPU more than the objects cost the GPU
+struct InstanceData {
+    glm::mat4 model;
+    glm::vec4 paint;
+};
+struct InstanceBatch {
+    gps::Model3D* model;
+    glm::vec3 emissive;
+    glm::vec2 fade;
+    std::vector<InstanceData> instances;
+};
+static std::vector<InstanceBatch> instanceBatches;
+static std::map<const gps::Model3D*, GLuint> instanceBuffers;
+
+static void queueInstance(gps::Model3D& model, const glm::mat4& m, const glm::vec3& paint = glm::vec3(1.0f),
+                          const glm::vec3& emissive = glm::vec3(0.0f), const glm::vec2& fade = glm::vec2(0.0f)) {
+    if (!instancingEnabled || grassMaskPass) {
+        DrawItem item{ &model, m, emissive, boxDistance(modelBox(model), m, passCamera), paint };
+        item.fade = fade;
+        drawList.push_back(item);
+        return;
+    }
+    const gps::BoundingBox& box = modelBox(model);
+    if (smallDetailLodEnabled && boxDistance(box, m, passCamera) > SMALL_DETAIL_FACTOR * glm::length(box.max - box.min)) return;
+    if (!boxVisible(box, (depthPass ? depthPassMatrix : projection * view) * m)) return;
+    InstanceData data{ m, glm::vec4(paint, 1.0f) };
+    for (InstanceBatch& batch : instanceBatches) {
+        if (batch.model == &model && batch.emissive == emissive && batch.fade == fade) {
+            batch.instances.push_back(data);
+            return;
+        }
+    }
+    instanceBatches.push_back({ &model, emissive, fade, { data } });
+}
+
+static void renderInstanceBatches() {
+    if (instanceBatches.empty()) return;
+    gps::Shader& shader = depthPass ? depthMapShader : myBasicShader;
+    shader.useShaderProgram();
+    GLuint program = shader.shaderProgram;
+    glm::mat4 identity(1.0f);
+    shader.setMat4("model", identity);
+    if (depthPass) {
+        uniform3f(program, gps::Shader::location(program, "fadeCenter"), passCamera);
+    } else {
+        shader.setMat3("normalMatrix", glm::mat3(glm::inverseTranspose(view)));
+        uniform1i(program, gps::Shader::location(program, "windowLights"), 0);
+        uniform1f(program, gps::Shader::location(program, "ditherKeep"), 1.0f);
+        uniform1i(program, gps::Shader::location(program, "ditherInvert"), 0);
+        uniform1i(program, gps::Shader::location(program, "surfaceMode"), 0);
+        uniform1f(program, gps::Shader::location(program, "time"), frameTime);
+    }
+    uniform1i(program, gps::Shader::location(program, "instanced"), 1);
+    std::sort(instanceBatches.begin(), instanceBatches.end(),
+        [](const InstanceBatch& a, const InstanceBatch& b) { return a.model < b.model; });
+    for (size_t first = 0; first < instanceBatches.size();) {
+        gps::Model3D* model = instanceBatches[first].model;
+        size_t last = first, total = 0;
+        while (last < instanceBatches.size() && instanceBatches[last].model == model) total += instanceBatches[last++].instances.size();
+        GLuint& buffer = instanceBuffers[model];
+        if (!buffer) glGenBuffers(1, &buffer);
+        glBindBuffer(GL_ARRAY_BUFFER, buffer);
+        // a new buffer each time (orphaning): the GPU may still be reading the previous pass's instances
+        glBufferData(GL_ARRAY_BUFFER, total * sizeof(InstanceData), nullptr, GL_STREAM_DRAW);
+        size_t offset = 0;
+        for (size_t b = first; b < last; b++) {
+            const std::vector<InstanceData>& data = instanceBatches[b].instances;
+            glBufferSubData(GL_ARRAY_BUFFER, offset * sizeof(InstanceData), data.size() * sizeof(InstanceData), data.data());
+            offset += data.size();
+        }
+        setWindSway(shader, *model, identity);
+        offset = 0;
+        for (size_t b = first; b < last; b++) {
+            const InstanceBatch& batch = instanceBatches[b];
+            model->SetInstanceBuffer(buffer, offset);
+            offset += batch.instances.size();
+            uniform2f(program, gps::Shader::location(program, "fadeRange"), spotShadowPass ? glm::vec2(0.0f) : batch.fade);
+            if (!depthPass) uniform3f(program, gps::Shader::location(program, "emissiveColor"), batch.emissive);
+            model->Draw(shader, (GLsizei)batch.instances.size());
+        }
+        first = last;
+    }
+    uniform1i(program, gps::Shader::location(program, "instanced"), 0);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+}
+
 // the vehicles: not drawn far away, their shadows only near the camera
 static void queueVehicle(int type, const glm::mat4& m, const glm::vec3& paint, bool lit) {
     float distance = boxDistance(modelBox(vehicleModels[type]), m, passCamera);
     float range = (depthPass ? DETAIL_SHADOW_DISTANCE : VEHICLE_DISTANCE) * drawDistanceScale;
     if (distance > range) return;
-    DrawItem body{ &vehicleModels[type], m, glm::vec3(0.0f), distance,
-                   VEHICLES[type].painted ? paint : glm::vec3(1.0f) };
-    body.fade = glm::vec2(0.8f * range, range);
-    drawList.push_back(body);
-    if (!depthPass) {
-        drawList.push_back({ &vehicleLights[type], m, lit ? glm::vec3(1.0f) : glm::vec3(0.0f), distance,
-                             glm::vec3(1.0f) });
-    }
+    glm::vec2 fade(0.8f * range, range);
+    queueInstance(vehicleModels[type], m, VEHICLES[type].painted ? paint : glm::vec3(1.0f), glm::vec3(0.0f), fade);
+    if (!depthPass) queueInstance(vehicleLights[type], m, glm::vec3(1.0f), lit ? glm::vec3(1.0f) : glm::vec3(0.0f));
 }
 
 // level of detail: full model near, simplified far, dithered into each other in between
@@ -393,7 +654,7 @@ static void queueLod(gps::Model3D& full, gps::Model3D& simple, const glm::mat4& 
 // the ground, the water and the trees
 static void queueTerrainAndTrees() {
     glm::mat4 identity(1.0f);
-    queue(terrain, identity);
+    if (include(false)) queueMeshes(terrain, identity);
     if (!depthPass && !reflectionPass) {
         queue(water, identity);
     }
@@ -402,92 +663,98 @@ static void queueTerrainAndTrees() {
     float forestRange = (depthPass ? FOREST_SHADOW_DISTANCE : reflectionPass ? REFLECTION_TREE_DISTANCE : FOREST_DISTANCE)
                         * drawDistanceScale;
     if (grassMaskPass) queue(trees, identity);
-    else if (!spotShadowPass) queueFaded(trees, identity, glm::vec2(forestRange, 0.8f * forestRange), glm::vec3(1.0f));
+    else if (!spotShadowPass && include(false)) queueMeshes(trees, identity, FLT_MAX, glm::vec2(forestRange, 0.8f * forestRange));
+    if (!include(shadowTreesDynamic)) return;
     float treeRange = (depthPass ? TREE_SHADOW_DISTANCE : TREE_DISTANCE) * drawDistanceScale;
-    if (!grassMaskPass) renderDetails(yardTrees, yardTreeBounds, reflectionPass ? REFLECTION_TREE_DISTANCE : treeRange, !reflectionPass);
+    if (!grassMaskPass) renderDetails(yardTrees, reflectionPass ? REFLECTION_TREE_DISTANCE : treeRange, !reflectionPass);
     for (const NearTree& tree : nearTrees) {
         float range = tree.forest ? forestRange : treeRange;
         float distance = glm::distance(passCamera, glm::vec3(tree.model[3]));
         if (distance > range) continue;
-        queueFaded(treeModels[tree.species], tree.model, glm::vec2(0.8f * range, range), glm::vec3(1.0f));
+        queueInstance(treeModels[tree.species], tree.model, glm::vec3(1.0f), glm::vec3(0.0f), glm::vec2(0.8f * range, range));
     }
 }
 
 // the landmarks, their lit windows at night and the flags
 static void queueLandmarks() {
     glm::mat4 identity(1.0f);
-    queue(satuMare, satuMareMatrix());
-    queue(genex, genexMatrix());
-    queue(genexRestaurant, restaurantMatrix());
-    if (windowsLit) {
-        queue(genexLights, genexMatrix(), glm::vec3(1.0f));
-        queue(romanitaLights, placed(romanitaPlace), glm::vec3(1.0f));
-        queue(telefoaneLights, telefoaneMatrix(), glm::vec3(1.0f));
-        queue(satuMareLights, satuMareMatrix(), glm::vec3(1.0f));
-        queue(cityLights, identity, glm::vec3(1.0f));
+    if (include(false)) {
+        queue(satuMare, satuMareMatrix());
+        queue(genex, genexMatrix());
+        if (windowsLit) {
+            queue(genexLights, genexMatrix(), glm::vec3(1.0f));
+            queue(romanitaLights, placed(romanitaPlace), glm::vec3(1.0f));
+            queue(satuMareLights, satuMareMatrix(), glm::vec3(1.0f));
+            queueMeshes(cityLights, identity, FLT_MAX, glm::vec2(0.0f), glm::vec3(1.0f));
+        }
+        queue(panorama, panoramaMatrix());
+        queueLod(motherland, motherlandLod, placed(motherlandPlace));
+        queue(romanita, placed(romanitaPlace));
+        queueLod(powerPlant, powerPlantLod, placed(powerPlantPlace));
+        queueLod(duga, dugaLod, placed(dugaPlace));
+        queueLod(pripyatBlocks, pripyatBlocksLod, placed(pripyatPlace));
+        queue(ferrisSupport, placed(ferrisPlace));
+        for (const Flag& f : flags) {
+            if (f.pole) queue(flagpole, flagpoleMatrix(f));
+        }
     }
-    queue(panorama, panoramaMatrix());
-    queue(telefoane, telefoaneMatrix());
-    queueLod(motherland, motherlandLod, placed(motherlandPlace));
-    queue(romanita, placed(romanitaPlace));
-    queueLod(powerPlant, powerPlantLod, placed(powerPlantPlace));
-    queueLod(duga, dugaLod, placed(dugaPlace));
-    queueLod(pripyatBlocks, pripyatBlocksLod, placed(pripyatPlace));
-    queue(ferrisSupport, placed(ferrisPlace));
-    for (const Flag& f : flags) {
-        queue(flagModels[f.kind], flagMatrix(f));
-        if (f.pole) queue(flagpole, flagpoleMatrix(f));
+    if (include(true)) {
+        queue(genexRestaurant, restaurantMatrix());   // turns
+        queue(telefoane, telefoaneMatrix());          // can be moved with the arrow keys
+        if (windowsLit) queue(telefoaneLights, telefoaneMatrix(), glm::vec3(1.0f));
+        for (const Flag& f : flags) queue(flagModels[f.kind], flagMatrix(f));
     }
 }
 
 // the town: blocks, props, parked cars, the ferris wheel, street lamps, floodlights
 static void queueTown() {
     glm::mat4 identity(1.0f);
-    queue(cityNorth, identity);
-    queue(citySouth, identity);
-    queue(cityProps, identity);
-    for (const CityProp& prop : cityProps_) {
-        if (prop.car < 0) {
-            queue(lampPost, prop.model);
-            queue(lampBulb, prop.model, nightMode ? LAMP_GLOW : glm::vec3(0.0f));
-        } else {
-            queueVehicle(prop.car, prop.model, prop.paint, false);
+    glm::vec3 bulbGlow = nightMode ? LAMP_GLOW : glm::vec3(0.0f);
+    if (include(false)) {
+        queueMeshes(cityNorth, identity);
+        queueMeshes(citySouth, identity);
+        queueMeshes(cityProps, identity);
+        for (const CityProp& prop : cityProps_) {
+            if (prop.car < 0) {
+                queueInstance(lampPost, prop.model);
+                queueInstance(lampBulb, prop.model, glm::vec3(1.0f), bulbGlow);
+            } else {
+                queueVehicle(prop.car, prop.model, prop.paint, false);
+            }
+        }
+        for (const glm::vec3& base : LAMP_POSITIONS) {
+            glm::mat4 lampModel = glm::translate(identity, base);
+            queueInstance(lampPost, lampModel);
+            queueInstance(lampBulb, lampModel, glm::vec3(1.0f), bulbGlow);
+        }
+        glm::vec3 lensGlow = floodlightsOn ? LAMP_GLOW : glm::vec3(0.0f);
+        for (const SpotLight& spot : SPOT_LIGHTS) {
+            if (spotShadowPass) break;
+            queueInstance(floodlight, glm::translate(identity, spot.position));
+            queueInstance(floodlightLens, glm::translate(identity, spot.position), glm::vec3(1.0f), lensGlow);
         }
     }
-    queue(ferrisWheel, ferrisWheelMatrix());
-    for (int i = 0; i < FERRIS_GONDOLAS; i++) {
-        queue(ferrisGondola, ferrisGondolaMatrix(i));
-    }
-
-    glm::vec3 bulbGlow = nightMode ? LAMP_GLOW : glm::vec3(0.0f);
-    for (const glm::vec3& base : LAMP_POSITIONS) {
-        glm::mat4 lampModel = glm::translate(identity, base);
-        queue(lampPost, lampModel);
-        queue(lampBulb, lampModel, bulbGlow);
-    }
-    glm::vec3 lensGlow = floodlightsOn ? LAMP_GLOW : glm::vec3(0.0f);
-    for (const SpotLight& spot : SPOT_LIGHTS) {
-        if (spotShadowPass) break;
-        queue(floodlight, glm::translate(identity, spot.position));
-        queue(floodlightLens, glm::translate(identity, spot.position), lensGlow);
+    if (include(true)) {
+        queue(ferrisWheel, ferrisWheelMatrix());
+        for (int i = 0; i < FERRIS_GONDOLAS; i++) queueInstance(ferrisGondola, ferrisGondolaMatrix(i));
     }
 }
 
 // the moving cars and the trolleybus wires
 static void queueTraffic() {
-    if (trafficEnabled) {
+    if (trafficEnabled && include(true)) {
         for (const Car& car : cars) {
             glm::mat4 carModel = carMatrix(car);
             queueVehicle(car.model, carModel, car.paint, nightMode);
             if (car.model == TROLLEYBUS) queue(trolleyPoles, carModel);
         }
     }
-    queue(trolleyWires, glm::mat4(1.0f));
+    if (include(false)) queueMeshes(trolleyWires, glm::mat4(1.0f));
 }
 
 // the pedestrians: in parts, only near the camera
 static void queuePedestrians() {
-    if (!pedestriansEnabled) return;
+    if (!pedestriansEnabled || !include(true)) return;
     float range = (depthPass ? PEDESTRIAN_SHADOW_DISTANCE : PEDESTRIAN_DISTANCE) * drawDistanceScale;
     for (const Pedestrian& p : pedestrians) {
         const Walk& w = walks[p.walk];
@@ -495,11 +762,11 @@ static void queuePedestrians() {
         PedestrianPose pose = pedestrianPose(p);
         if (glm::distance(passCamera, glm::vec3(pose.body[3])) > range) continue;
         glm::vec2 fade(0.75f * range, range);
-        queueFaded(pedestrianBodies[p.kind], pose.body, fade, p.coat);
+        queueInstance(pedestrianBodies[p.kind], pose.body, p.coat, glm::vec3(0.0f), fade);
         for (int k = 0; k < 2; k++) {
-            queueFaded(pedestrianThigh, pose.thighs[k], fade, p.trousers);
-            queueFaded(pedestrianShin, pose.shins[k], fade, p.trousers);
-            queueFaded(pedestrianArm, pose.arms[k], fade, p.coat);
+            queueInstance(pedestrianThigh, pose.thighs[k], p.trousers, glm::vec3(0.0f), fade);
+            queueInstance(pedestrianShin, pose.shins[k], p.trousers, glm::vec3(0.0f), fade);
+            queueInstance(pedestrianArm, pose.arms[k], p.coat, glm::vec3(0.0f), fade);
         }
     }
 }
@@ -507,7 +774,11 @@ static void queuePedestrians() {
 // all the objects of the scene, for every pass (shadow maps, reflection, the camera)
 void renderSceneObjects() {
     drawList.clear();
-    passCamera = cameraPosition();
+    instanceBatches.clear();
+    visibilityPool.clear();
+    passCamera = passCameraOverride ? passCameraPosition : cameraPosition();
+    mainPass = !depthPass && !reflectionPass && !grassMaskPass;
+    if (mainPass) readOcclusionResults();
     queueTerrainAndTrees();
     queueLandmarks();
     queueTown();
@@ -520,20 +791,23 @@ void renderSceneObjects() {
             [](const DrawItem& a, const DrawItem& b) { return a.distance < b.distance; });
     }
     for (const DrawItem& item : drawList) {
-        renderObject(*item.object, item.model, myBasicShader, item.emissive, nullptr, item.paint, item.fade,
+        renderObject(*item.object, item.model, myBasicShader, item.emissive, item.meshes, item.paint, item.fade,
                      item.dither, item.invert);
     }
+    renderInstanceBatches();
 
-    float range = grassMaskPass ? FLT_MAX
-                : depthPass ? DETAIL_SHADOW_DISTANCE * drawDistanceScale
-                : reflectionPass ? REFLECTION_DETAIL_DISTANCE : DETAIL_DISTANCE * drawDistanceScale;
-    renderDetails(detailObjects, detailObjectBounds, range, !grassMaskPass && !reflectionPass);
-    if (!depthPass && !reflectionPass) {
-        renderDetails(detailDecals, detailDecalBounds, DECAL_DISTANCE * drawDistanceScale);
+    if (include(false)) {
+        float range = grassMaskPass ? FLT_MAX
+                    : depthPass ? DETAIL_SHADOW_DISTANCE * drawDistanceScale
+                    : reflectionPass ? REFLECTION_DETAIL_DISTANCE : DETAIL_DISTANCE * drawDistanceScale;
+        renderDetails(detailObjects, range, !grassMaskPass && !reflectionPass);
+        if (!depthPass && !reflectionPass) {
+            renderDetails(detailDecals, DECAL_DISTANCE * drawDistanceScale);
+        }
     }
+    if (mainPass && occlusionCullingEnabled) testOcclusion();
 }
 
-// one frame: shadow maps -> water reflection -> scene (MSAA) -> resolve -> post-processing -> screen
 // the depth buffer is most precise near the near plane: seen from high up, the roofs, the pitch lines and
 // the paths lie a few centimeters above the surfaces under them and flicker (z-fighting) unless the near
 // plane moves out with the height of the camera (nothing is that close up there)
@@ -546,6 +820,7 @@ static void updateNearPlane() {
     uploadProjection(sceneWidth, sceneHeight);
 }
 
+// one frame: shadow maps -> water reflection -> scene (MSAA) -> resolve -> post-processing -> screen
 void renderFrame() {
     frameTime = (float)glfwGetTime();
     updateNearPlane();

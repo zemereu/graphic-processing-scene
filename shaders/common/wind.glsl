@@ -5,6 +5,8 @@ uniform bool swayPerVertex;    // the merged trees: each vertex carries its tree
 uniform vec3 treeWind;         // for them: the wind in world space (times the lean per meter of height)
 uniform float time;
 layout(location=3) in vec4 vTreeBase;   // xyz = base of the tree, w = its height (merged trees only)
+uniform bool instanced;                 // drawn instanced: each instance's model matrix in attributes 4-7
+layout(location=4) in mat4 instanceModel;
 
 // trees bend away from the wind, more towards the top; p relative to the base of the tree
 vec3 sway(vec3 p, vec3 wind, float height, float phase)
@@ -22,6 +24,14 @@ vec3 windSway(vec3 p)
         return vTreeBase.xyz + sway(p - vTreeBase.xyz, treeWind * vTreeBase.w, vTreeBase.w, phase);
     }
     if (swayHeight <= 0.0f) return p;
+    if (instanced) {
+        // the wind in the tree's own space (rotation and uniform scale: the transpose turns it back)
+        vec3 base = instanceModel[3].xyz;
+        float phase = fract(sin(base.x * 12.9898f + base.z * 78.233f) * 43758.5453f) * 6.2832f;
+        vec3 local = transpose(mat3(instanceModel)) * treeWind;
+        vec3 wind = dot(local, local) > 0.0f ? normalize(local) * length(treeWind) * swayHeight : vec3(0.0f);
+        return sway(p, wind, swayHeight, phase);
+    }
     return sway(p, swayWind, swayHeight, swayPhase);
 }
 

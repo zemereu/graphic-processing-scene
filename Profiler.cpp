@@ -9,6 +9,7 @@ const char* GPU_PASS_NAMES[GPU_PASS_COUNT] = {
 bool profilerEnabled = false;
 float gpuPassMs[GPU_PASS_COUNT] = {};
 float gpuFrameMs = 0.0f, cpuFrameMs = 0.0f;
+int drawCallsLastFrame = 0;
 
 // the results of a query arrive a few frames later: one set of queries per frame in flight,
 // read back once the GPU has finished that frame, so the CPU never waits for it
@@ -50,6 +51,8 @@ static void readFrame(FrameQueries& f) {
 
 void profilerBeginFrame() {
     cpuStart = glfwGetTime();
+    drawCallsLastFrame = gps::Mesh::drawCalls;
+    gps::Mesh::drawCalls = 0;
     if (!profilerEnabled) return;
     if (!queriesCreated) {
         for (FrameQueries& f : frames) glGenQueries(MAX_MARKS, f.queries);

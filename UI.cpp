@@ -197,11 +197,25 @@ static void uiKeyMap() {
     }
 }
 
+// what makes the frame cheaper; the profiler below shows what each one saves
+static void uiPerformance() {
+    ImGui::SeparatorText("Performance");
+    ImGui::Checkbox("Mesh culling", &meshCullingEnabled);
+    ImGui::SameLine();
+    ImGui::Checkbox("Occlusion culling", &occlusionCullingEnabled);
+    ImGui::SameLine();
+    if (ImGui::Checkbox("Shadow cache", &shadowCacheEnabled)) invalidateShadowCache();
+    ImGui::Checkbox("Instancing", &instancingEnabled);
+    ImGui::SameLine();
+    ImGui::Checkbox("Small detail LOD", &smallDetailLodEnabled);
+}
+
 // GPU time per pass, measured only while this section is open
 static void uiProfiler() {
     profilerEnabled = ImGui::CollapsingHeader("Profiler");
     if (!profilerEnabled) return;
-    ImGui::Text("GPU %.2f ms   CPU %.2f ms", gpuFrameMs, cpuFrameMs);
+    ImGui::Text("GPU %.2f ms   CPU %.2f ms   draw calls %d", gpuFrameMs, cpuFrameMs, drawCallsLastFrame);
+    if (occlusionCullingEnabled) ImGui::Text("Hidden tiles: %d of %d in view", occludedTiles, testedTiles);
     if (ImGui::BeginTable("profiler", 2, ImGuiTableFlags_SizingFixedFit)) {
         float scale = glm::max(gpuFrameMs, 1.0f);
         for (int p = 0; p < GPU_PASS_COUNT; p++) {
@@ -257,6 +271,7 @@ void renderUI() {
         uiWeather();
         uiScene();
         uiEffects();
+        uiPerformance();
         uiTours();
         uiProfiler();
         uiKeyMap();

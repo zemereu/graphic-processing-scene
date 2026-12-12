@@ -26,7 +26,8 @@ namespace gps {
 
 		void LoadModel(std::string fileName, std::string basePath);
 
-		void Draw(const gps::Shader& shaderProgram);
+		void Draw(const gps::Shader& shaderProgram, GLsizei instances = 0);
+		void SetInstanceBuffer(GLuint buffer, size_t first);
 		void DrawMeshes(const gps::Shader& shaderProgram, const std::vector<bool>& visible);
 
 		std::vector<BoundingBox> GetMeshBounds();

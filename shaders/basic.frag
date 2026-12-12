@@ -3,6 +3,7 @@
 in vec3 fPosition;
 in vec3 fNormal;
 in vec2 fTexCoords;
+flat in vec3 fInstancePaint;
 
 out vec4 fColor;
 
@@ -12,6 +13,7 @@ uniform mat3 normalMatrix;
 uniform bool glass;
 uniform bool paint;
 uniform vec3 paintColor;
+uniform bool instanced;   // the paint comes with the instance
 uniform vec3 emissiveColor;
 uniform sampler2D diffuseTexture;
 uniform sampler2D specularTexture;
@@ -56,7 +58,7 @@ void main()
     if (texSample.a * (1.0f + 0.25f * mipLevel) < 0.5f) {
         discard;
     }
-    if (paint) texSample.rgb *= paintColor;
+    if (paint) texSample.rgb *= instanced ? fInstancePaint : paintColor;
     viewDir = normalize(-fPosEye);
 
     vec2 uv = fTexCoords;

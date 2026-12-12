@@ -18,6 +18,6 @@ void main()
     vec3 position = windSway(vPosition);
     vec3 n;
     if (flagWave > 0.0f) position = flagCloth(vPosition, n);
-    fWorld = (model * vec4(position, 1.0f)).xyz;
+    fWorld = ((instanced ? instanceModel : model) * vec4(position, 1.0f)).xyz;
     gl_Position = lightSpaceTrMatrix * vec4(fWorld, 1.0f);
 }

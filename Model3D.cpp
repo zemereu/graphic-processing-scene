@@ -69,9 +69,13 @@ namespace gps {
 
 	void Model3D::LoadModel(std::string fileName, std::string basePath) { ReadOBJ(fileName, basePath); }
 
-	void Model3D::Draw(const gps::Shader& shaderProgram) {
+	void Model3D::Draw(const gps::Shader& shaderProgram, GLsizei instances) {
 		for (int i = 0; i < meshes.size(); i++)
-			meshes[i].Draw(shaderProgram);
+			meshes[i].Draw(shaderProgram, instances);
+	}
+
+	void Model3D::SetInstanceBuffer(GLuint buffer, size_t first) {
+		for (Mesh& mesh : meshes) mesh.setInstanceBuffer(buffer, first);
 	}
 
 	void Model3D::ReadOBJ(std::string fileName, std::string basePath) {
@@ -272,8 +276,10 @@ namespace gps {
 		std::vector<BoundingBox> bounds;
 		for (size_t i = 0; i < meshes.size(); i++) {
 
-			if (meshes[i].vertices.empty())
+			if (meshes[i].vertices.empty()) {   // inverted: never drawn, but the indices still match the meshes
+				bounds.push_back({ glm::vec3(1.0f), glm::vec3(-1.0f) });
 				continue;
+			}
 			BoundingBox box = { meshes[i].vertices[0].Position, meshes[i].vertices[0].Position };
 			for (const Vertex& v : meshes[i].vertices) {
 				box.min = glm::min(box.min, v.Position);

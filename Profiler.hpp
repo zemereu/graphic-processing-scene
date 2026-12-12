@@ -11,6 +11,7 @@ extern const char* GPU_PASS_NAMES[GPU_PASS_COUNT];
 extern bool profilerEnabled;
 extern float gpuPassMs[GPU_PASS_COUNT];
 extern float gpuFrameMs, cpuFrameMs;
+extern int drawCallsLastFrame;   // glDrawElements calls (Mesh::Draw) in the last frame
 
 void profilerBeginFrame();
 void gpuMark(GpuPass pass);

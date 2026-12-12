@@ -81,6 +81,7 @@ const int SPOT_SHADOW_TEXTURE_UNIT = 8;
 const float SPOT_SHADOW_NEAR = 0.5f;   // meters
 const float SPOT_SHADOW_FAR = 400.0f;
 extern GLuint spotShadowFBO, spotShadowTexture;
+void invalidateShadowCache();   // after a change to what casts the shadows (the quality preset)
 extern glm::mat4 spotLightSpaceMatrices[4];
 
 void initShadowMap();

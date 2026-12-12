@@ -15,6 +15,7 @@
 #include "UI.hpp"
 #include "Profiler.hpp"
 #include "Screenshot.hpp"
+#include "Settings.hpp"
 
 #ifdef _WIN32
 extern "C" {
@@ -72,6 +73,7 @@ int main(int argc, const char* argv[]) {
     initTraffic();
     initTour();
     initSound();
+    loadSettings();
     showLoading(1.0f, "ready");
     sceneReady = true;
 
@@ -106,6 +108,7 @@ int main(int argc, const char* argv[]) {
         glCheckError();
     }
 
+    saveSettings();
     cleanup();
 
     return EXIT_SUCCESS;

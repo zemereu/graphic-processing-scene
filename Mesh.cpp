@@ -14,7 +14,7 @@ namespace gps {
 	}
 
 	// binds the textures (the uniform name is the texture type) and draws the mesh
-	void Mesh::Draw(const gps::Shader& shader)	{
+	void Mesh::Draw(const gps::Shader& shader, GLsizei instances)	{
 		GLuint program = shader.shaderProgram;
 		glUseProgram(program);
 
@@ -32,8 +32,10 @@ namespace gps {
 		if (last.paint != (int)paint) { glUniform1i(Shader::location(program, "paint"), paint); last.paint = paint; }
 		if (last.interior != (int)interior) { glUniform1i(Shader::location(program, "interior"), interior); last.interior = interior; }
 		if (last.ground != (int)ground) { glUniform1i(Shader::location(program, "groundUse"), ground); last.ground = ground; }
+		drawCalls++;
 		glBindVertexArray(this->buffers.VAO);
-		glDrawElements(GL_TRIANGLES, (GLsizei)this->indices.size(), GL_UNSIGNED_INT, 0);
+		if (instances > 0) glDrawElementsInstanced(GL_TRIANGLES, (GLsizei)this->indices.size(), GL_UNSIGNED_INT, 0, instances);
+		else glDrawElements(GL_TRIANGLES, (GLsizei)this->indices.size(), GL_UNSIGNED_INT, 0);
 		glBindVertexArray(0);
 
         for(GLuint i = 0; i < this->textures.size(); i++) {
@@ -52,6 +54,23 @@ namespace gps {
 		glBufferData(GL_ARRAY_BUFFER, bases.size() * sizeof(glm::vec4), bases.data(), GL_STATIC_DRAW);
 		glEnableVertexAttribArray(3);
 		glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, sizeof(glm::vec4), (GLvoid*)0);
+		glBindVertexArray(0);
+	}
+
+	// instanced drawing (the 3D trees): a model matrix per instance in attributes 4-7, from instance first on
+	int Mesh::drawCalls = 0;
+
+	// instanced drawing: per instance a model matrix (attributes 4-7) and a paint color (8), from instance first on
+	void Mesh::setInstanceBuffer(GLuint buffer, size_t first) {
+		const GLsizei stride = sizeof(glm::mat4) + sizeof(glm::vec4);
+		glBindVertexArray(this->buffers.VAO);
+		glBindBuffer(GL_ARRAY_BUFFER, buffer);
+		for (GLuint column = 0; column < 5; column++) {
+			glEnableVertexAttribArray(4 + column);
+			glVertexAttribPointer(4 + column, 4, GL_FLOAT, GL_FALSE, stride,
+				(GLvoid*)(first * stride + column * sizeof(glm::vec4)));
+			glVertexAttribDivisor(4 + column, 1);
+		}
 		glBindVertexArray(0);
 	}
 

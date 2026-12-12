@@ -191,6 +191,68 @@ bool depthPass = false;
 glm::mat4 depthPassMatrix;
 bool spotShadowPass = false;
 GLuint spotShadowFBO = 0, spotShadowTexture = 0;
+
+// the static shadow cache: what does not move (the town, the terrain, the landmarks, the far trees) is drawn into
+// a cache once and copied into the shadow map every frame; only what moves (cars, people, flags, the ferris
+// wheel, the near trees) is drawn on top of the copy. The floodlights never move: their cache stays valid until
+// the settings change. The sun's cascades 1 and 2 use a matrix that follows the camera in coarse steps (an
+// eighth of the cascade), so their cache stays valid while the camera moves within a step
+static GLuint shadowCacheTexture = 0, spotCacheTexture = 0, shadowCacheFBO = 0;
+static glm::mat4 cachedCascade[SHADOW_CASCADES];
+static bool cascadeCacheValid[SHADOW_CASCADES] = {};
+static bool spotCacheValid = false;
+const int FIRST_CACHED_CASCADE = 1;   // the nearest cascade is small and full of moving things: always drawn
+const float CACHE_STEP = 0.125f;      // the cached cascades move in steps of this fraction of their radius
+
+void invalidateShadowCache() {
+    for (bool& valid : cascadeCacheValid) valid = false;
+    spotCacheValid = false;
+}
+
+static GLuint depthArray(int size, int layers) {
+    GLuint texture;
+    glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, texture);
+    glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_DEPTH_COMPONENT24, size, size, layers, 0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+    return texture;
+}
+
+static void initShadowCache() {
+    shadowCacheTexture = depthArray(SHADOW_MAP_SIZE, SHADOW_CASCADES);
+    spotCacheTexture = depthArray(SPOT_SHADOW_MAP_SIZE, 4);
+    glGenFramebuffers(1, &shadowCacheFBO);
+    glBindFramebuffer(GL_FRAMEBUFFER, shadowCacheFBO);
+    glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, shadowCacheTexture, 0, 0);
+    glDrawBuffer(GL_NONE);
+    glReadBuffer(GL_NONE);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+// draws what does not move into a layer of the cache
+static void renderStaticShadow(GLuint cache, int layer) {
+    glBindFramebuffer(GL_FRAMEBUFFER, shadowCacheFBO);
+    glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, cache, 0, layer);
+    glClear(GL_DEPTH_BUFFER_BIT);
+    shadowContent = SHADOW_STATIC;
+    renderSceneObjects();
+    shadowContent = SHADOW_ALL;
+}
+
+// copies a cached layer into the shadow map, then draws what moves on top of it
+static void renderCachedShadow(GLuint cache, GLuint target, GLuint targetFBO, int layer, int size) {
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, shadowCacheFBO);
+    glFramebufferTextureLayer(GL_READ_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, cache, 0, layer);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, targetFBO);
+    glFramebufferTextureLayer(GL_DRAW_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, target, 0, layer);
+    glBlitFramebuffer(0, 0, size, size, 0, 0, size, size, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+    glBindFramebuffer(GL_FRAMEBUFFER, targetFBO);
+    shadowContent = SHADOW_DYNAMIC;
+    renderSceneObjects();
+    shadowContent = SHADOW_ALL;
+}
 glm::mat4 spotLightSpaceMatrices[4];
 
 void initShadowMap() {
@@ -236,6 +298,7 @@ void initShadowMap() {
     }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
+    initShadowCache();
     shadowPreviewShader.loadShader("shaders/screen.vert", "shaders/shadow_preview.frag");
     for (int i = 0; i < SHADOW_CASCADES; i++) {
         createTarget(shadowPreviewFBO[i], shadowPreviewTexture[i], SHADOW_PREVIEW_SIZE, SHADOW_PREVIEW_SIZE, GL_RGBA8);
@@ -265,6 +328,12 @@ void computeLightSpaceMatrices(bool farToo) {
         radius = ceil(radius);
 
         glm::vec3 c = glm::vec3(lightView * glm::vec4(center, 1.0f));
+        if (shadowCacheEnabled && i >= FIRST_CACHED_CASCADE) {
+            // the cached cascades: the center snapped to coarse steps, the sphere grown to cover the snapping
+            float step = CACHE_STEP * radius;
+            c = glm::floor(c / step) * step + 0.5f * step;
+            radius = ceil(radius + step);
+        }
         float texel = 2.0f * radius / SHADOW_MAP_SIZE;
         c.x = floor(c.x / texel) * texel;
         c.y = floor(c.y / texel) * texel;
@@ -280,7 +349,7 @@ void computeLightSpaceMatrices(bool farToo) {
 void renderShadowMap() {
     if (!shadowsEnabled) return;
     static unsigned int frame = 0;
-    bool farToo = frame++ % 2 == 0;   // the farthest cascade is drawn every other frame
+    bool farToo = frame++ % 2 == 0 || shadowCacheEnabled;   // without the cache: the farthest cascade every other frame
     computeLightSpaceMatrices(farToo);
     depthMapShader.useShaderProgram();
     glBindFramebuffer(GL_FRAMEBUFFER, depthMapFBO);
@@ -289,10 +358,23 @@ void renderShadowMap() {
     depthPass = true;
     for (int i = 0; i < SHADOW_CASCADES; i++) {
         if (i == SHADOW_CASCADES - 1 && !farToo) continue;
-        glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, depthMapTexture, 0, i);
-        glClear(GL_DEPTH_BUFFER_BIT);
+        depthMapShader.useShaderProgram();
         depthMapShader.setMat4("lightSpaceTrMatrix", lightSpaceMatrices[i]);
         depthPassMatrix = lightSpaceMatrices[i];
+        if (shadowCacheEnabled && i >= FIRST_CACHED_CASCADE) {
+            shadowTreesDynamic = i == FIRST_CACHED_CASCADE;   // their sway shows in the nearer cached cascade
+            if (!cascadeCacheValid[i] || cachedCascade[i] != lightSpaceMatrices[i]) {
+                renderStaticShadow(shadowCacheTexture, i);
+                cachedCascade[i] = lightSpaceMatrices[i];
+                cascadeCacheValid[i] = true;
+            }
+            renderCachedShadow(shadowCacheTexture, depthMapTexture, depthMapFBO, i, SHADOW_MAP_SIZE);
+            shadowTreesDynamic = true;
+            continue;
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, depthMapFBO);
+        glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, depthMapTexture, 0, i);
+        glClear(GL_DEPTH_BUFFER_BIT);
         renderSceneObjects();
     }
     depthPass = false;
@@ -318,12 +400,27 @@ void renderSpotShadowMaps() {
                                                 SPOT_SHADOW_NEAR, SPOT_SHADOW_FAR);
         spotLightSpaceMatrices[i] = projection * glm::lookAt(spot.position, spot.target, up);
 
-        glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, spotShadowTexture, 0, (GLint)i);
-        glClear(GL_DEPTH_BUFFER_BIT);
+        depthMapShader.useShaderProgram();
         depthMapShader.setMat4("lightSpaceTrMatrix", spotLightSpaceMatrices[i]);
         depthPassMatrix = spotLightSpaceMatrices[i];
+        if (shadowCacheEnabled) {
+            // distances (what is near enough to cast a shadow) measured from the floodlight, which never moves;
+            // its trees count as not moving
+            passCameraOverride = true;
+            passCameraPosition = spot.position;
+            shadowTreesDynamic = false;
+            if (!spotCacheValid) renderStaticShadow(spotCacheTexture, (int)i);
+            renderCachedShadow(spotCacheTexture, spotShadowTexture, spotShadowFBO, (int)i, SPOT_SHADOW_MAP_SIZE);
+            shadowTreesDynamic = true;
+            passCameraOverride = false;
+            continue;
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, spotShadowFBO);
+        glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, spotShadowTexture, 0, (GLint)i);
+        glClear(GL_DEPTH_BUFFER_BIT);
         renderSceneObjects();
     }
+    if (shadowCacheEnabled) spotCacheValid = true;
     spotShadowPass = false;
     depthPass = false;
     applyViewMode();
