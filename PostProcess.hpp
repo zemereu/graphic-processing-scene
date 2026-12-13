@@ -22,6 +22,14 @@ const int SSAO_SAMPLES = 16;
 const float SSAO_RADIUS = 1.5f;   // meters around each point
 const float SSAO_STRENGTH = 0.85f;
 
+// the finish: antialiasing after the tone mapping (FXAA, cheaper than MSAA), sharpening (CAS), lens flare;
+// the photo mode's depth of field; the debug views (UI.cpp)
+extern bool fxaaEnabled, sharpenEnabled, lensFlareEnabled, depthOfFieldEnabled;
+extern float sharpness, aperture;
+extern int debugView;
+const int DEBUG_VIEWS = 9;
+extern const char* DEBUG_VIEW_NAMES[DEBUG_VIEWS];
+
 void initPostProcess();
 void createPostProcessBuffers(int width, int height);
 void deletePostProcessBuffers();

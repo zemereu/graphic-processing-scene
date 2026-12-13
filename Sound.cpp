@@ -8,6 +8,8 @@
 #include "miniaudio.h"
 
 #include <random>
+#include <algorithm>
+#include <cfloat>
 
 bool soundEnabled = true;
 static ma_engine audioEngine;
@@ -23,6 +25,34 @@ static bool thunderReady = false;
 static float thunderDelay = -1.0f;
 static float lastSinceStrike = 1000.0f;
 static std::mt19937 soundRng(3);
+
+// 3D sound: the listener is the camera; the nearest moving cars and the flocks of birds have their own sound,
+// heard from where they are (louder when near, from the left or the right, higher when coming - Doppler).
+// The wind, the rain and the crickets are everywhere: not placed
+const int CAR_VOICES = 4;
+static ma_sound carVoices[CAR_VOICES];
+static bool carVoiceReady[CAR_VOICES] = {};
+static float carVoiceVolume[CAR_VOICES] = {};
+static ma_sound flockVoice;
+static bool flockVoiceReady = false;
+static glm::vec3 lastListener(0.0f);
+
+static bool initPlaced(ma_sound& sound, const char* file, float minDistance, float maxDistance) {
+    if (ma_sound_init_from_file(&audioEngine, file, MA_SOUND_FLAG_DECODE, NULL, NULL, &sound) != MA_SUCCESS) return false;
+    ma_sound_set_looping(&sound, MA_TRUE);
+    ma_sound_set_volume(&sound, 0.0f);
+    ma_sound_set_attenuation_model(&sound, ma_attenuation_model_inverse);
+    ma_sound_set_min_distance(&sound, minDistance);
+    ma_sound_set_max_distance(&sound, maxDistance);
+    ma_sound_seek_to_pcm_frame(&sound, (ma_uint64)(soundRng() % 100000));
+    ma_sound_start(&sound);
+    return true;
+}
+
+static void setPlace(ma_sound& sound, const glm::vec3& p, const glm::vec3& velocity) {
+    ma_sound_set_position(&sound, p.x, p.y, p.z);
+    ma_sound_set_velocity(&sound, velocity.x, velocity.y, velocity.z);
+}
 static const char* MUSIC_FILE = "sounds/kletka.mp3";
 const float MUSIC_VOLUME = 0.8f;
 static ma_sound music;
@@ -44,12 +74,16 @@ void initSound() {
             continue;
         }
         ma_sound_set_looping(&loops[i], MA_TRUE);
+        ma_sound_set_spatialization_enabled(&loops[i], MA_FALSE);   // everywhere around
         ma_sound_set_volume(&loops[i], 0.0f);
         ma_sound_seek_to_pcm_frame(&loops[i], (ma_uint64)(soundRng() % 100000));
         ma_sound_start(&loops[i]);
     }
     thunderReady = ma_sound_init_from_file(&audioEngine, "sounds/thunder.wav", MA_SOUND_FLAG_DECODE, NULL, NULL,
                                            &thunderSound) == MA_SUCCESS;
+    if (thunderReady) ma_sound_set_attenuation_model(&thunderSound, ma_attenuation_model_none);   // only its direction
+    for (int i = 0; i < CAR_VOICES; i++) carVoiceReady[i] = initPlaced(carVoices[i], "sounds/traffic.wav", 6.0f, 120.0f);
+    flockVoiceReady = initPlaced(flockVoice, "sounds/birds.wav", 10.0f, 200.0f);
 }
 
 void updateSound() {
@@ -58,9 +92,9 @@ void updateSound() {
     bool falling = rainEnabled || snowEnabled;
     float target[SOUND_LOOPS];
     target[SOUND_WIND] = glm::clamp(0.12f + windSpeed / 18.0f, 0.0f, 1.0f) * 0.7f;
-    target[SOUND_RAIN] = rainEnabled ? 0.8f : 0.0f;
-    target[SOUND_TRAFFIC] = trafficEnabled ? 0.2f + 0.3f * dayFactor : 0.0f;
-    target[SOUND_BIRDS] = (birdsEnabled && !falling) ? 0.5f * glm::smoothstep(0.4f, 0.9f, dayFactor) : 0.0f;
+    target[SOUND_RAIN] = rainEnabled ? 0.8f * precipitation : 0.0f;
+    target[SOUND_TRAFFIC] = trafficEnabled ? 0.1f + 0.15f * dayFactor : 0.0f;   // the far town; the near cars are placed
+    target[SOUND_BIRDS] = (birdsEnabled && !falling) ? 0.25f * glm::smoothstep(0.4f, 0.9f, dayFactor) : 0.0f;
     target[SOUND_CRICKETS] = (!falling && snowCover < 0.1f) ? 0.35f * (1.0f - glm::smoothstep(0.1f, 0.5f, dayFactor)) : 0.0f;
     float k = 1.0f - exp(-1.5f * glm::min(deltaTime, 0.1f));   // the volumes change smoothly, in about a second
     ambientScale += ((musicOn && musicState > 0 ? 0.35f : 1.0f) - ambientScale) * k;
@@ -70,11 +104,58 @@ void updateSound() {
         ma_sound_set_volume(&loops[i], loopVolume[i]);
     }
     if (loopReady[SOUND_WIND]) ma_sound_set_pitch(&loops[SOUND_WIND], 0.85f + windSpeed / 50.0f);
+
+    // the listener: the camera, where it looks, how fast it moves (for the Doppler effect)
+    glm::vec3 listener = cameraPosition();
+    glm::vec3 front = myCamera.getFrontDirection();
+    glm::vec3 listenerVelocity = deltaTime > 0.0f ? (listener - lastListener) / deltaTime : glm::vec3(0.0f);
+    if (glm::length(listenerVelocity) > 200.0f) listenerVelocity = glm::vec3(0.0f);   // a jump (tour, teleport)
+    lastListener = listener;
+    ma_engine_listener_set_position(&audioEngine, 0, listener.x, listener.y, listener.z);
+    ma_engine_listener_set_direction(&audioEngine, 0, front.x, front.y, front.z);
+    ma_engine_listener_set_world_up(&audioEngine, 0, 0.0f, 1.0f, 0.0f);
+    ma_engine_listener_set_velocity(&audioEngine, 0, listenerVelocity.x, listenerVelocity.y, listenerVelocity.z);
+
+    // the nearest moving cars
+    std::vector<std::pair<float, int>> nearestCars;
+    for (int i = 0; trafficEnabled && i < (int)cars.size(); i++) {
+        if (cars[i].speed < 1.0f) continue;
+        nearestCars.push_back({ glm::distance(listener, glm::vec3(carMatrix(cars[i])[3])), i });
+    }
+    std::sort(nearestCars.begin(), nearestCars.end());
+    for (int v = 0; v < CAR_VOICES; v++) {
+        if (!carVoiceReady[v]) continue;
+        float target = 0.0f;
+        if (v < (int)nearestCars.size() && nearestCars[v].first < 120.0f) {
+            const Car& car = cars[nearestCars[v].second];
+            glm::mat4 m = carMatrix(car);
+            setPlace(carVoices[v], glm::vec3(m[3]) + glm::vec3(0.0f, 0.6f, 0.0f), glm::vec3(m[0]) * car.speed);
+            ma_sound_set_pitch(&carVoices[v], 0.8f + car.speed / 40.0f);
+            target = 0.9f * ambientScale;
+        }
+        carVoiceVolume[v] += (target - carVoiceVolume[v]) * k;
+        ma_sound_set_volume(&carVoices[v], carVoiceVolume[v]);
+    }
+
+    // the flock nearest the camera
+    if (flockVoiceReady) {
+        glm::vec3 center(0.0f);
+        float bestDistance = FLT_MAX;
+        for (const Bird& bird : birds) {
+            float d = glm::distance(listener, bird.position);
+            if (d < bestDistance) { bestDistance = d; center = bird.position; }
+        }
+        bool singing = birdsEnabled && !birds.empty() && !falling && dayFactor > 0.4f;
+        setPlace(flockVoice, center, glm::vec3(0.0f));
+        ma_sound_set_volume(&flockVoice, singing ? 0.8f * ambientScale : 0.0f);
+    }
     if (sinceStrike < lastSinceStrike) {   // a new flash: the thunder comes 0.5 - 3 s later
         thunderDelay = std::uniform_real_distribution<float>(0.5f, 3.0f)(soundRng);
     }
     lastSinceStrike = sinceStrike;
     if (thunderReady && thunderDelay >= 0.0f && sinceStrike >= thunderDelay) {
+        glm::vec3 from = cameraPosition() + flashDirection * 300.0f;   // from where the flash was
+        ma_sound_set_position(&thunderSound, from.x, from.y, from.z);
         ma_sound_seek_to_pcm_frame(&thunderSound, 0);
         ma_sound_set_volume(&thunderSound, 1.1f - 0.25f * thunderDelay);
         ma_sound_start(&thunderSound);
@@ -108,6 +189,8 @@ void shutdownSound() {
     if (!audioReady) return;
     if (musicState > 0) ma_sound_uninit(&music);
     for (int i = 0; i < SOUND_LOOPS; i++) if (loopReady[i]) ma_sound_uninit(&loops[i]);
+    for (int i = 0; i < CAR_VOICES; i++) if (carVoiceReady[i]) ma_sound_uninit(&carVoices[i]);
+    if (flockVoiceReady) ma_sound_uninit(&flockVoice);
     if (thunderReady) ma_sound_uninit(&thunderSound);
     ma_engine_uninit(&audioEngine);
     audioReady = false;

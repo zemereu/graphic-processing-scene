@@ -14,6 +14,8 @@
 #include <iostream>
 #include <string>
 #include <unordered_map>
+#include <vector>
+#include <algorithm>
 
 #include <glm/glm.hpp>
 
@@ -26,6 +28,9 @@ namespace gps {
         void loadShader(std::string vertexShaderFileName, std::string fragmentShaderFileName);
         void useShaderProgram();
         static GLint location(GLuint program, const std::string& name);
+        // F5: compiles every shader again from its files; a program that fails keeps the old one.
+        // Returns how many failed
+        static int reloadAll();
 
         void setInt(const std::string& name, int value) const;
         void setFloat(const std::string& name, float value) const;
@@ -39,6 +44,8 @@ namespace gps {
         void setMat4s(const std::string& name, int count, const glm::mat4* values) const;
 
     private:
+        std::string vertexFile, fragmentFile;
+        GLuint build(const std::string& vertexShaderFileName, const std::string& fragmentShaderFileName);
         std::string readShaderFile(std::string fileName);
         void shaderCompileLog(GLuint shaderId);
         void shaderLinkLog(GLuint shaderProgramId);

@@ -29,10 +29,14 @@ float drawDistanceScale = 1.0f;
 // what each preset changes
 void applyGraphicsQuality() {
     bool high = graphicsQuality == QUALITY_HIGH, low = graphicsQuality == QUALITY_LOW;
-    bool msaa = !low;
+    bool msaa = high;   // Medium and Low: FXAA instead, much cheaper
+    fxaaEnabled = !high;
+    lensFlareEnabled = !low;
     ssaoEnabled = high;
     lightBeamsEnabled = high;
     volumetricCloudsEnabled = high;
+    ssrEnabled = high;
+    softShadowsEnabled = high;
     invalidateShadowCache();   // the ranges changed
     godRaysEnabled = !low;
     bloomEnabled = !low;
@@ -49,6 +53,15 @@ void applyGraphicsQuality() {
 // antialiasing: the scene is drawn into our own multisampled framebuffer, then resolved into a texture
 GLuint msaaFBO = 0, msaaColorRBO = 0, msaaDepthRBO = 0;
 GLuint resolveFBO = 0, resolveTexture = 0;
+
+// screen-space reflections read the previous frame: its color (half size) and depth, copied after the resolve
+bool ssrEnabled = true;
+static GLuint historyColorFBO = 0, historyColorTexture = 0, historyDepthFBO = 0, historyDepthTexture = 0;
+static bool historyValid = false;
+static glm::mat4 historyViewProj(1.0f);
+static float historyNear = NEAR_PLANE;
+const int HISTORY_COLOR_TEXTURE_UNIT = 12;   // 10 and 11 are the grass's
+const int HISTORY_DEPTH_TEXTURE_UNIT = 13;
 GLuint resolveDepthTexture = 0;
 int sceneWidth = 0, sceneHeight = 0;
 gps::Shader screenShader;
@@ -105,6 +118,11 @@ void deleteSceneFramebuffers() {
     deleteTarget(resolveFBO, resolveTexture);
     if (resolveDepthTexture) glDeleteTextures(1, &resolveDepthTexture);
     resolveDepthTexture = 0;
+    deleteTarget(historyColorFBO, historyColorTexture);
+    if (historyDepthFBO) glDeleteFramebuffers(1, &historyDepthFBO);
+    if (historyDepthTexture) glDeleteTextures(1, &historyDepthTexture);
+    historyDepthFBO = historyDepthTexture = 0;
+    historyValid = false;
     deletePostProcessBuffers();
     deleteReflectionBuffers();
 }
@@ -150,6 +168,23 @@ void createSceneFramebuffers(int width, int height) {
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, resolveDepthTexture, 0);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
         std::cerr << "The resolve framebuffer is incomplete" << std::endl;
+    }
+
+    createTarget(historyColorFBO, historyColorTexture, glm::max(width / 2, 1), glm::max(height / 2, 1), GL_RGBA16F);
+    glGenTextures(1, &historyDepthTexture);
+    glBindTexture(GL_TEXTURE_2D, historyDepthTexture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, width, height, 0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glGenFramebuffers(1, &historyDepthFBO);
+    glBindFramebuffer(GL_FRAMEBUFFER, historyDepthFBO);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, historyDepthTexture, 0);
+    glDrawBuffer(GL_NONE);
+    glReadBuffer(GL_NONE);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        std::cerr << "The history depth framebuffer is incomplete" << std::endl;
     }
 
     createPostProcessBuffers(width, height);
@@ -214,6 +249,11 @@ const float TREE_LEAN = 0.004f;
 float frameTime = 0.0f;
 
 static std::unordered_map<unsigned long long, glm::vec4> sentUniforms;
+// after the shaders are reloaded: a new program may get the id of a deleted one
+void forgetSentUniforms() {
+    sentUniforms.clear();
+}
+
 static bool changed(GLuint program, GLint loc, const glm::vec4& v) {
     if (loc < 0) return false;
     unsigned long long key = ((unsigned long long)program << 32) | (unsigned int)loc;
@@ -285,15 +325,28 @@ void renderObject(gps::Model3D& object, const glm::mat4& objectModel, gps::Shade
     }
     shader.useShaderProgram();
     GLuint program = shader.shaderProgram;
-    static GLint windowLightsLoc = gps::Shader::location(program, "windowLights");
-    static GLint hourLoc = gps::Shader::location(program, "hour");
-    static GLint emissiveLoc = gps::Shader::location(program, "emissiveColor");
-    static GLint paintLoc = gps::Shader::location(program, "paintColor");
-    static GLint fadeLoc = gps::Shader::location(program, "fadeRange");
-    static GLint ditherLoc = gps::Shader::location(program, "ditherKeep");
-    static GLint invertLoc = gps::Shader::location(program, "ditherInvert");
-    static GLint surfaceModeLoc = gps::Shader::location(program, "surfaceMode");
-    static GLint timeLoc = gps::Shader::location(program, "time");
+    static GLuint cachedProgram = 0;   // the locations again after the shaders are reloaded (F5)
+    static GLint windowLightsLoc = -1;
+    static GLint hourLoc = -1;
+    static GLint emissiveLoc = -1;
+    static GLint paintLoc = -1;
+    static GLint fadeLoc = -1;
+    static GLint ditherLoc = -1;
+    static GLint invertLoc = -1;
+    static GLint surfaceModeLoc = -1;
+    static GLint timeLoc = -1;
+    if (program != cachedProgram) {
+        cachedProgram = program;
+        windowLightsLoc = gps::Shader::location(program, "windowLights");
+        hourLoc = gps::Shader::location(program, "hour");
+        emissiveLoc = gps::Shader::location(program, "emissiveColor");
+        paintLoc = gps::Shader::location(program, "paintColor");
+        fadeLoc = gps::Shader::location(program, "fadeRange");
+        ditherLoc = gps::Shader::location(program, "ditherKeep");
+        invertLoc = gps::Shader::location(program, "ditherInvert");
+        surfaceModeLoc = gps::Shader::location(program, "surfaceMode");
+        timeLoc = gps::Shader::location(program, "time");
+    }
     bool windows = &object == &cityLights || &object == &genexLights || &object == &romanitaLights ||
                    &object == &telefoaneLights || &object == &satuMareLights;
     uniform1i(program, windowLightsLoc, windows);
@@ -727,6 +780,22 @@ static void queueTown() {
             queueInstance(lampPost, lampModel);
             queueInstance(lampBulb, lampModel, glm::vec3(1.0f), bulbGlow);
         }
+        // the traffic lights: the pole, then the three lamps; the one that is on glows
+        const glm::vec3 LAMP_COLORS[3] = { glm::vec3(1.0f, 0.08f, 0.05f), glm::vec3(1.0f, 0.55f, 0.05f), glm::vec3(0.1f, 1.0f, 0.45f) };
+        const float LAMP_HEIGHTS[3] = { 3.17f, 2.9f, 2.63f };
+        float maxDistance = DETAIL_DISTANCE * drawDistanceScale;
+        for (const TrafficSignal& signal : trafficSignals) {
+            if (glm::distance(passCamera, glm::vec3(signal.model[3])) > maxDistance) continue;
+            queueInstance(trafficLight, signal.model);
+            if (depthPass) continue;
+            int on = signalState(signal) == SIGNAL_RED ? 0 : signalState(signal) == SIGNAL_AMBER ? 1 : 2;
+            for (int k = 0; k < 3; k++) {
+                glm::mat4 lamp = glm::translate(signal.model, glm::vec3(0.405f, LAMP_HEIGHTS[k], 0.0f));
+                bool lit = k == on && trafficEnabled;
+                queueInstance(trafficLamp, lamp, lit ? LAMP_COLORS[k] : 0.15f * LAMP_COLORS[k],
+                              lit ? 1.5f * LAMP_COLORS[k] : glm::vec3(0.0f));
+            }
+        }
         glm::vec3 lensGlow = floodlightsOn ? LAMP_GLOW : glm::vec3(0.0f);
         for (const SpotLight& spot : SPOT_LIGHTS) {
             if (spotShadowPass) break;
@@ -820,10 +889,114 @@ static void updateNearPlane() {
     uploadProjection(sceneWidth, sceneHeight);
 }
 
+// headlights and taillights at night: the cars nearest the camera get real lights (MAX_CAR_LIGHTS in lighting.glsl)
+const int MAX_CAR_LIGHTS = 12;
+const float CAR_LIGHT_DISTANCE = 180.0f;   // meters: farther cars only glow (their emissive lights)
+
+static void updateCarLights() {
+    myBasicShader.useShaderProgram();
+    if (!nightMode || !trafficEnabled) {
+        myBasicShader.setInt("numCarLights", 0);
+        return;
+    }
+    glm::vec3 camera = cameraPosition();
+    std::vector<std::pair<float, const Car*>> nearest;
+    for (const Car& car : cars) {
+        float d = glm::distance(camera, glm::vec3(carMatrix(car)[3]));
+        if (d < CAR_LIGHT_DISTANCE) nearest.push_back({ d, &car });
+    }
+    std::sort(nearest.begin(), nearest.end(),
+        [](const std::pair<float, const Car*>& a, const std::pair<float, const Car*>& b) { return a.first < b.first; });
+    if (nearest.size() > (size_t)MAX_CAR_LIGHTS) nearest.resize(MAX_CAR_LIGHTS);
+    std::vector<glm::vec3> headPos, headDir, tailPos;
+    for (const auto& n : nearest) {
+        glm::mat4 m = carMatrix(*n.second);
+        const gps::BoundingBox& box = modelBox(vehicleModels[n.second->model]);
+        float height = glm::clamp(0.35f * box.max.y, 0.6f, 1.2f);
+        headPos.push_back(glm::vec3(m * glm::vec4(box.max.x + 0.2f, height, 0.0f, 1.0f)));
+        headDir.push_back(glm::normalize(glm::vec3(m * glm::vec4(1.0f, -0.12f, 0.0f, 0.0f))));   // dipped beams
+        tailPos.push_back(glm::vec3(m * glm::vec4(box.min.x - 0.15f, height + 0.1f, 0.0f, 1.0f)));
+    }
+    myBasicShader.setInt("numCarLights", (int)nearest.size());
+    if (!nearest.empty()) {
+        myBasicShader.setVec3s("carHeadPos", (int)headPos.size(), &headPos[0]);
+        myBasicShader.setVec3s("carHeadDir", (int)headDir.size(), &headDir[0]);
+        myBasicShader.setVec3s("carTailPos", (int)tailPos.size(), &tailPos[0]);
+    }
+}
+
+// the minimap (Tab): the whole world seen from above at noon, drawn once at the start into a texture
+GLuint minimapTexture = 0;
+static GLuint minimapFBO = 0, minimapDepthRBO = 0;
+const int MINIMAP_SIZE = 1024;
+
+void renderMinimap() {
+    if (!minimapFBO) {
+        createTarget(minimapFBO, minimapTexture, MINIMAP_SIZE, MINIMAP_SIZE, GL_RGBA8);
+        attachDepthBuffer(minimapFBO, minimapDepthRBO, MINIMAP_SIZE, MINIMAP_SIZE);
+    }
+    glm::mat4 savedView = view, savedProjection = projection;
+    float savedHour = timeOfDay;
+    timeOfDay = 12.0f;
+    updateDayCycle();   // the sun at noon
+    view = glm::lookAt(glm::vec3(0.0f, 2000.0f, 0.0f), glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, -1.0f));   // north up
+    projection = glm::ortho(-WORLD_HALF_SIZE, WORLD_HALF_SIZE, -WORLD_HALF_SIZE, WORLD_HALF_SIZE, 100.0f, 2600.0f);
+    bindShadowMaps();   // the samplers on their units (two kinds of sampler on one unit: nothing is drawn)
+    myBasicShader.useShaderProgram();
+    myBasicShader.setMat4("view", view);
+    myBasicShader.setMat4("projection", projection);
+    myBasicShader.setInt("shadowsEnabled", 0);
+    myBasicShader.setInt("numSpotShadows", 0);
+    myBasicShader.setFloat("fogDensity", 0.0f);
+    myBasicShader.setInt("reflectionsEnabled", 0);
+    myBasicShader.setInt("ssrEnabled", 0);
+    myBasicShader.setInt("minimapOutput", 1);   // tone mapped and gamma encoded: ImGui shows it as it is
+    passCameraOverride = true;
+    passCameraPosition = glm::vec3(0.0f);
+    bool occlusion = occlusionCullingEnabled, lod = smallDetailLodEnabled;
+    occlusionCullingEnabled = smallDetailLodEnabled = false;
+    glBindFramebuffer(GL_FRAMEBUFFER, minimapFBO);
+    glViewport(0, 0, MINIMAP_SIZE, MINIMAP_SIZE);
+    glDisable(GL_FRAMEBUFFER_SRGB);
+    glClearColor(0.25f, 0.3f, 0.25f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    bindSkyTexture();
+    renderSceneObjects();
+    glEnable(GL_FRAMEBUFFER_SRGB);
+    occlusionCullingEnabled = occlusion;
+    smallDetailLodEnabled = lod;
+    passCameraOverride = false;
+    myBasicShader.useShaderProgram();
+    myBasicShader.setInt("minimapOutput", 0);
+    view = savedView;
+    projection = savedProjection;
+    myBasicShader.setMat4("view", view);
+    myBasicShader.setMat4("projection", projection);
+    timeOfDay = savedHour;
+    updateDayCycle();
+    applyFog();
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, sceneWidth, sceneHeight);
+}
+
+// this frame's picture, for the next frame's screen-space reflections
+static void keepHistory() {
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, resolveFBO);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, historyColorFBO);
+    glBlitFramebuffer(0, 0, sceneWidth, sceneHeight, 0, 0, glm::max(sceneWidth / 2, 1), glm::max(sceneHeight / 2, 1),
+                      GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, historyDepthFBO);
+    glBlitFramebuffer(0, 0, sceneWidth, sceneHeight, 0, 0, sceneWidth, sceneHeight, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+    historyViewProj = projection * view;
+    historyNear = nearPlane;
+    historyValid = true;
+}
+
 // one frame: shadow maps -> water reflection -> scene (MSAA) -> resolve -> post-processing -> screen
 void renderFrame() {
     frameTime = (float)glfwGetTime();
     updateNearPlane();
+    updateCarLights();
     gpuMark(PASS_SHADOWS);
     renderShadowMap();
     renderSpotShadowMaps();
@@ -841,11 +1014,13 @@ void renderFrame() {
     renderBirds();
     renderSmoke();
     renderRain();
+    renderLeaves();
     gpuMark(PASS_RESOLVE);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, msaaFBO);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, resolveFBO);
     glBlitFramebuffer(0, 0, sceneWidth, sceneHeight, 0, 0, sceneWidth, sceneHeight, GL_COLOR_BUFFER_BIT, GL_NEAREST);   // resolve: average the samples of each pixel
     glBlitFramebuffer(0, 0, sceneWidth, sceneHeight, 0, 0, sceneWidth, sceneHeight, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+    if (ssrEnabled) keepHistory();
     renderPostProcess();
     gpuMark(PASS_TONE_MAP);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -884,6 +1059,7 @@ void renderReflection() {
     glm::mat4 cameraView = view;
     view = cameraView * mirror;
     myBasicShader.useShaderProgram();
+    myBasicShader.setInt("ssrEnabled", 0);   // the previous frame is the camera's view, not the mirrored one
     myBasicShader.setMat4("view", view);
     myBasicShader.setVec4("clipPlane", glm::vec4(0.0f, 1.0f, 0.0f, -(WATER_LEVEL - 0.05f)));
     glEnable(GL_CLIP_DISTANCE0);
@@ -911,5 +1087,19 @@ void bindReflection() {
     glActiveTexture(GL_TEXTURE0 + REFLECTION_TEXTURE_UNIT);
     glBindTexture(GL_TEXTURE_2D, reflectionTexture);
     myBasicShader.setInt("reflectionTexture", REFLECTION_TEXTURE_UNIT);
+    bool ssr = ssrEnabled && historyValid;
+    myBasicShader.setInt("ssrEnabled", ssr);
+    myBasicShader.setInt("debugView", debugView);
+    if (ssr) {
+        glActiveTexture(GL_TEXTURE0 + HISTORY_COLOR_TEXTURE_UNIT);
+        glBindTexture(GL_TEXTURE_2D, historyColorTexture);
+        glActiveTexture(GL_TEXTURE0 + HISTORY_DEPTH_TEXTURE_UNIT);
+        glBindTexture(GL_TEXTURE_2D, historyDepthTexture);
+        myBasicShader.setInt("prevColor", HISTORY_COLOR_TEXTURE_UNIT);
+        myBasicShader.setInt("prevDepth", HISTORY_DEPTH_TEXTURE_UNIT);
+        myBasicShader.setMat4("prevViewProj", historyViewProj);
+        myBasicShader.setFloat("prevNear", historyNear);
+        myBasicShader.setFloat("prevFar", FAR_PLANE);
+    }
     glActiveTexture(GL_TEXTURE0);
 }

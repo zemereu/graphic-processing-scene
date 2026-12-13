@@ -26,6 +26,22 @@ struct Car {
     int stop = 0;
     float dwell = 0.0f;
 };
+// traffic lights at the junctions where three or more roads meet: the roads along one axis (east-west or
+// north-south) have green while the others wait; red, amber, green as in a real cycle
+enum SignalState { SIGNAL_RED, SIGNAL_AMBER, SIGNAL_GREEN };
+struct TrafficSignal {
+    int lane;        // the road that ends at the junction
+    int junction;
+    int phase;       // 0 = east-west, 1 = north-south
+    glm::mat4 model; // the pole, beside the road before the junction, facing the cars
+};
+extern bool trafficLightsEnabled;
+extern std::vector<TrafficSignal> trafficSignals;
+const float SIGNAL_GREEN_TIME = 18.0f;   // seconds
+const float SIGNAL_AMBER_TIME = 3.0f;
+const float SIGNAL_ALL_RED_TIME = 2.0f;  // both directions red between the phases
+SignalState signalState(const TrafficSignal& signal);
+
 extern bool trafficEnabled;
 extern int trafficCars;
 extern std::vector<TrafficLane> trafficLanes;

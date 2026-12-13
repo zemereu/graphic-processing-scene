@@ -23,6 +23,7 @@ gps::Model3D floodlight;
 gps::Model3D floodlightLens;
 gps::Model3D lampPost;
 gps::Model3D lampBulb;
+gps::Model3D trafficLight, trafficLamp;
 gps::Model3D cityNorth, citySouth, cityProps, cityLights;
 std::vector<CityProp> cityProps_;
 const VehicleType VEHICLES[VEHICLE_TYPES] = {
@@ -269,6 +270,7 @@ void initModels() {
         { &telefoane, "models/telefoane/telefoane.obj" }, { &lampPost, "models/lamp_post/lamp_post.obj" },
         { &lampBulb, "models/lamp_post/lamp_bulb.obj" }, { &floodlight, "models/floodlight/floodlight.obj" },
         { &floodlightLens, "models/floodlight/floodlight_lens.obj" },
+        { &trafficLight, "models/traffic_light/traffic_light.obj" }, { &trafficLamp, "models/traffic_light/traffic_lamp.obj" },
         { &motherland, "models/motherland/motherland.obj" }, { &romanita, "models/romanita/romanita.obj" },
         { &powerPlant, "models/power_plant/power_plant.obj" }, { &duga, "models/duga/duga.obj" },
         { &pripyatBlocks, "models/pripyat/pripyat_blocks.obj" },

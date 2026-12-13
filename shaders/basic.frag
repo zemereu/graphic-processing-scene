@@ -21,6 +21,8 @@ uniform sampler2D normalTexture;
 
 uniform int surfaceMode;
 uniform float time;
+uniform int debugView;
+uniform bool minimapOutput;   // the minimap: tone mapped and gamma encoded here   // 5 normals, 6 shadow cascades, 7 albedo, 8 lighting only (PostProcess.hpp)
 uniform bool flatShading;
 #include "common/fog.glsl"
 #include "common/sky.glsl"
@@ -36,9 +38,24 @@ vec3 viewDir;
 
 #include "basic/surface.glsl"
 #include "basic/lighting.glsl"
+#include "basic/ssr.glsl"
 #include "basic/weather.glsl"
 #include "basic/water.glsl"
 #include "basic/interior.glsl"
+
+// the debug views drawn here (the screen shader shows them as they are)
+vec3 debugColor(vec3 albedo)
+{
+    if (debugView == 5) return transpose(mat3(view)) * normalEye * 0.5f + 0.5f;
+    if (debugView == 6) {
+        float d = -fPosEye.z;
+        vec3 tint = d < cascadeSplits[1] ? vec3(1.0f, 0.3f, 0.3f) : d < cascadeSplits[2] ? vec3(0.3f, 1.0f, 0.3f)
+                  : d < cascadeSplits[3] ? vec3(0.3f, 0.4f, 1.0f) : vec3(0.5f);
+        return tint * (0.35f + 0.65f * (1.0f - computeShadow(normalize((view * vec4(lightDir, 0.0f)).xyz))));
+    }
+    if (debugView == 7) return albedo;
+    return ambient + diffuse + specular;
+}
 
 void main()
 {
@@ -83,6 +100,7 @@ void main()
     addLights();
 
     vec3 texColor = texSample.rgb;
+    if (surfaceMode == 2) texColor = waterBodyColor(texColor);
     if (surfaceMode == 1) {
         vec3 macro = texture(diffuseTexture, fTexCoords * 0.19f + vec2(0.37f, 0.71f)).rgb;
         float w = 0.3f + 0.3f * smoothstep(30.0f, 400.0f, length(fPosEye));
@@ -96,8 +114,9 @@ void main()
     if (glass) {
         float fresnel = 0.08f + 0.92f * pow(1.0f - max(dot(normalEye, viewDir), 0.0f), 5.0f);
         vec3 reflected = transpose(mat3(view)) * reflect(-viewDir, normalEye);
-        reflected.y = abs(reflected.y) * 0.5f + 0.02f;
-        lit = mix(lit * 0.6f, skyColor(normalize(reflected), 0.0f), clamp(fresnel + 0.12f, 0.0f, 1.0f));
+        vec3 skyDir = normalize(vec3(reflected.x, abs(reflected.y) * 0.5f + 0.02f, reflected.z));
+        vec4 ssr = screenSpaceReflection(worldPos, normalize(reflected));
+        lit = mix(lit * 0.6f, mix(skyColor(skyDir, 0.0f), ssr.rgb, ssr.a), clamp(fresnel + 0.12f, 0.0f, 1.0f));
         specColor = vec3(1.0f);
     }
     if (surfaceMode == 2) lit = waterReflection(lit);
@@ -109,5 +128,7 @@ void main()
     vec3 viewDirWorld = transpose(mat3(view)) * (fPosEye / fragmentDistance);
     color = mix(hazeColor(viewDirWorld), color, clamp(fogFactor, 0.0f, 1.0f));
 
+    if (debugView >= 5) color = debugColor(texColor);
+    if (minimapOutput) color = pow(clamp(color * 0.9f / (color * 0.9f + 0.6f) * 1.6f, 0.0f, 1.0f), vec3(1.0f / 2.2f));
     fColor = vec4(color, 1.0f);
 }

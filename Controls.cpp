@@ -8,6 +8,7 @@
 #include "Lighting.hpp"
 #include "Renderer.hpp"
 #include "Weather.hpp"
+#include "PostProcess.hpp"
 
 float cameraSpeed = 30.0f;
 float cameraSprintFactor = 4.0f;
@@ -38,11 +39,49 @@ void windowResizeCallback(GLFWwindow* window, int width, int height) {
     uploadProjection(fbWidth, fbHeight);
 }
 
+bool photoMode = false;
+bool minimapVisible = false;
+static bool photoSavedUI = true, photoSavedCollisions = true;
+
+void togglePhotoMode() {
+    photoMode = !photoMode;
+    if (photoMode) {
+        photoSavedUI = showUI;
+        photoSavedCollisions = collisionsEnabled;
+        showUI = false;
+        collisionsEnabled = false;
+        depthOfFieldEnabled = true;
+    } else {
+        showUI = photoSavedUI;
+        collisionsEnabled = photoSavedCollisions;
+        depthOfFieldEnabled = false;
+    }
+}
+
 void keyboardCallback(GLFWwindow* window, int key, int scancode, int action, int mode) {
     if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS) { glfwSetWindowShouldClose(window, GL_TRUE); }
     if (!sceneReady) return;
     if (key == GLFW_KEY_F11 && action == GLFW_PRESS) { myWindow.toggleFullscreen(); return; }
     if (key == GLFW_KEY_F2 && action == GLFW_PRESS) { screenshotRequested = true; return; }   // not F12: Windows keeps it for the debugger
+    if (key == GLFW_KEY_F3 && action == GLFW_PRESS) {
+        debugView = (debugView + 1) % DEBUG_VIEWS;
+        showNotice(std::string("Debug view: ") + DEBUG_VIEW_NAMES[debugView]);
+        return;
+    }
+    if (key == GLFW_KEY_F4 && action == GLFW_PRESS) { togglePhotoMode(); return; }
+    if (key == GLFW_KEY_F5 && action == GLFW_PRESS) {   // edit a shader, save, F5: no restart
+        int failed = gps::Shader::reloadAll();
+        forgetSentUniforms();
+        invalidateShadowCache();
+        showNotice(failed ? std::to_string(failed) + " shader(s) failed to compile: kept the old ones (see the console)"
+                          : std::string("Shaders reloaded"));
+        return;
+    }
+    if (key == GLFW_KEY_TAB && action == GLFW_PRESS) { minimapVisible = !minimapVisible; return; }
+    if (photoMode && (action == GLFW_PRESS || action == GLFW_REPEAT)) {
+        if (key == GLFW_KEY_MINUS) aperture = glm::max(aperture / 1.25f, 0.1f);
+        if (key == GLFW_KEY_EQUAL) aperture = glm::min(aperture * 1.25f, 8.0f);
+    }
 
     if (key == GLFW_KEY_M && action == GLFW_PRESS) {
         if (glfwGetInputMode(window, GLFW_CURSOR) == GLFW_CURSOR_DISABLED)
@@ -70,8 +109,10 @@ void keyboardCallback(GLFWwindow* window, int key, int scancode, int action, int
             antialiasingEnabled = !antialiasingEnabled;
             createSceneFramebuffers(sceneWidth, sceneHeight);
         }
-        if (key == GLFW_KEY_T) { if (tourActive) stopTour(); else startTour(false); }
-        if (key == GLFW_KEY_Y) { if (tourActive) stopTour(); else startTour(true); }
+        if (key == GLFW_KEY_T) { if (tourActive) stopTour(); else startTour(TOUR_TOWN); }
+        if (key == GLFW_KEY_Y) { if (tourActive) stopTour(); else startTour(TOUR_LANDMARKS); }
+        if (key == GLFW_KEY_U) { if (tourActive) stopTour(); else startTour(TOUR_FLY_NORTH_SOUTH); }
+        if (key == GLFW_KEY_I) { if (tourActive) stopTour(); else startTour(TOUR_FLY_EAST_WEST); }
         if (key == GLFW_KEY_G) {
             graphicsQuality = (graphicsQuality + 2) % 3;   // high -> medium -> low -> high
             applyGraphicsQuality();

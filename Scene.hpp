@@ -14,6 +14,7 @@ extern gps::Model3D telefoane;
 extern gps::Model3D floodlight;
 extern gps::Model3D floodlightLens;
 extern gps::Model3D lampPost;
+extern gps::Model3D trafficLight, trafficLamp;   // tools/traffic_light.py
 extern gps::Model3D lampBulb;
 extern gps::Model3D cityNorth, citySouth, cityProps, cityLights;
 // the vehicles of the traffic and the parked ones

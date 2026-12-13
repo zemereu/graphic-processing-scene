@@ -4,6 +4,17 @@ uniform vec3 lightColor;
 uniform int numPointLights;
 uniform vec3 pointLightPos[MAX_POINT_LIGHTS];
 uniform vec3 pointLightColor;
+// the cars at night: a headlight cone at the front, a dim red glow behind (the nearest ones, Renderer.cpp)
+#define MAX_CAR_LIGHTS 12
+uniform int numCarLights;
+uniform vec3 carHeadPos[MAX_CAR_LIGHTS];
+uniform vec3 carHeadDir[MAX_CAR_LIGHTS];
+uniform vec3 carTailPos[MAX_CAR_LIGHTS];
+const vec3 HEADLIGHT_COLOR = vec3(2.4f, 2.2f, 1.8f);
+const vec3 TAILLIGHT_COLOR = vec3(1.4f, 0.06f, 0.04f);
+const float HEADLIGHT_CUTOFF = 0.93f;         // cos of the inner cone (~22 degrees)
+const float HEADLIGHT_OUTER_CUTOFF = 0.80f;   // cos of the outer cone (~37 degrees)
+
 #define MAX_SPOT_LIGHTS 4
 uniform int numSpotLights;
 uniform vec3 spotLightPos[MAX_SPOT_LIGHTS];
@@ -65,6 +76,23 @@ void addLights()
         float dist = length(toLight);
         float att = 1.0f / (constantAtt + linearAtt * dist + quadraticAtt * dist * dist);
         addLight(toLight / dist, pointLightColor, att, 0.0f, 1.0f);
+    }
+
+    for (int i = 0; i < numCarLights; i++) {
+        vec3 toHead = carHeadPos[i] - worldPos;
+        float dist = length(toHead);
+        if (dist < 45.0f) {
+            vec3 l = toHead / dist;
+            float cone = clamp((dot(-l, carHeadDir[i]) - HEADLIGHT_OUTER_CUTOFF) / (HEADLIGHT_CUTOFF - HEADLIGHT_OUTER_CUTOFF), 0.0f, 1.0f);
+            float att = cone / (1.0f + 0.08f * dist + 0.012f * dist * dist) * smoothstep(45.0f, 35.0f, dist);
+            if (att > 0.0f) addLight(normalize((view * vec4(l, 0.0f)).xyz), HEADLIGHT_COLOR, att, 0.0f, 1.0f);
+        }
+        vec3 toTail = carTailPos[i] - worldPos;
+        float tailDist = length(toTail);
+        if (tailDist < 6.0f) {
+            float att = 1.0f / (1.0f + 0.7f * tailDist + 1.2f * tailDist * tailDist) * smoothstep(6.0f, 4.0f, tailDist);
+            addLight(normalize((view * vec4(toTail / tailDist, 0.0f)).xyz), TAILLIGHT_COLOR, att, 0.0f, 1.0f);
+        }
     }
 
     for (int i = 0; i < numSpotLights; i++) {

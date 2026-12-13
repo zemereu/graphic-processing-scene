@@ -1,4 +1,5 @@
 #include "Tour.hpp"
+#include "Collision.hpp"
 #include "Controls.hpp"
 #include "Sound.hpp"
 #include "PostProcess.hpp"
@@ -69,13 +70,58 @@ const std::vector<TourShot> SHOTS = {
     {{-45.0f, 95.0f, -450.0f}, {-52.0f, 96.0f, -456.0f}, {-100.0f, 90.0f, -520.0f}},
     {{386.0f, 62.0f, -26.0f}, {378.0f, 62.0f, -18.0f}, {450.0f, 84.0f, -150.0f}},
 };
+// the flights over the map: generated at the start (initTour) from a line of points across the map, high above
+// the ground under them, looking ahead and down
+const float FLY_HEIGHT = 190.0f;      // meters above the highest ground near the path (over the towers too)
+const float FLY_SPEED = 45.0f;        // meters per second
+const std::vector<glm::vec2> FLY_NORTH_SOUTH = {   // x, z: from the mountains in the north to the south of the town
+    {-150.0f, -690.0f}, {-120.0f, -470.0f}, {-60.0f, -210.0f}, {0.0f, 50.0f}, {30.0f, 330.0f}, {60.0f, 560.0f}, {80.0f, 700.0f} };
+const std::vector<glm::vec2> FLY_EAST_WEST = {     // from the east, along the town and the river, to the west (south of Genex)
+    {720.0f, 300.0f}, {450.0f, 260.0f}, {150.0f, 190.0f}, {-150.0f, 230.0f}, {-450.0f, 340.0f}, {-620.0f, 280.0f}, {-740.0f, 200.0f} };
+
+const char* TOUR_NAMES[TOUR_KINDS] = { "Town", "Landmarks", "Flight north - south", "Flight east - west" };
+
 const float SHOT_DURATION = 7.0f;   // seconds per shot
 const float FADE_TIME = 1.0f;
 const float TOUR_SPEED = 35.0f;   // meters per second along the path
 const float TOUR_MIN_SEGMENT = 3.0f;   // seconds, so short segments are not rushed
 std::vector<float> tourKeyTimes;
 bool tourActive = false;
+int tourKind = TOUR_TOWN;
 bool shotsTour = false;
+
+// a path for the camera: key points and when it passes them (constant speed)
+struct TourPath {
+    std::vector<TourKey> keys;
+    std::vector<float> times;
+};
+static TourPath paths[TOUR_KINDS];
+
+static TourPath timedPath(const std::vector<TourKey>& keys, float speed) {
+    TourPath path{ keys, { 0.0f } };
+    for (size_t i = 0; i + 1 < keys.size(); i++) {
+        float length = glm::distance(keys[i].position, keys[i + 1].position);
+        path.times.push_back(path.times.back() + glm::max(TOUR_MIN_SEGMENT, length / speed));   // time proportional to the length: constant speed
+    }
+    return path;
+}
+
+// a flight: each point high above the highest ground around it, looking towards the next points and down
+static TourPath flightPath(const std::vector<glm::vec2>& line) {
+    std::vector<TourKey> keys;
+    for (size_t i = 0; i < line.size(); i++) {
+        float ground = -1000.0f;
+        for (float dx = -150.0f; dx <= 150.0f; dx += 50.0f) {
+            for (float dz = -150.0f; dz <= 150.0f; dz += 50.0f) ground = glm::max(ground, groundHeight(line[i].x + dx, line[i].y + dz));
+        }
+        glm::vec2 next = i + 1 < line.size() ? line[i + 1] : line[i] + (line[i] - line[i - 1]);
+        bool last = i + 1 == line.size();
+        glm::vec2 ahead = line[i] + glm::normalize(next - line[i]) * (last ? 120.0f : 260.0f);   // the end: looking down
+        glm::vec3 position(line[i].x, ground + FLY_HEIGHT, line[i].y);
+        keys.push_back({ position, glm::vec3(ahead.x, position.y - (last ? 260.0f : 170.0f), ahead.y) });
+    }
+    return timedPath(keys, FLY_SPEED);
+}
 float tourTime = 0.0f;
 float screenFade = 0.0f;
 static int currentShot = -1;
@@ -88,20 +134,20 @@ glm::vec3 catmullRom(const glm::vec3& p0, const glm::vec3& p1, const glm::vec3& 
 }
 
 void initTour() {
-    tourKeyTimes = { 0.0f };
-    for (size_t i = 0; i + 1 < TOUR.size(); i++) {
-        float length = glm::distance(TOUR[i].position, TOUR[i + 1].position);
-        tourKeyTimes.push_back(tourKeyTimes.back() + glm::max(TOUR_MIN_SEGMENT, length / TOUR_SPEED));   // time proportional to the length: constant speed
-    }
+    paths[TOUR_TOWN] = timedPath(TOUR, TOUR_SPEED);
+    paths[TOUR_FLY_NORTH_SOUTH] = flightPath(FLY_NORTH_SOUTH);
+    paths[TOUR_FLY_EAST_WEST] = flightPath(FLY_EAST_WEST);
+    tourKeyTimes = paths[TOUR_TOWN].times;
 }
 
 float tourLength() {
-    return shotsTour ? SHOT_DURATION * (float)SHOTS.size() : tourKeyTimes.back();
+    return shotsTour ? SHOT_DURATION * (float)SHOTS.size() : paths[tourKind].times.back();
 }
 
-void startTour(bool shots) {
+void startTour(int kind) {
     tourActive = true;
-    shotsTour = shots;
+    tourKind = kind;
+    shotsTour = kind == TOUR_LANDMARKS;
     tourTime = 0.0f;
     currentShot = -1;
     exposureSnap = true;
@@ -147,18 +193,19 @@ void updateTour() {
         return;
     }
     screenFade = 1.0f - glm::smoothstep(0.0f, 1.0f, glm::clamp(tourTime / FADE_TIME, 0.0f, 1.0f));
-    if (tourTime >= tourKeyTimes.back()) {
-        myCamera.setLookAt(TOUR.back().position, TOUR.back().target);
+    const TourPath& path = paths[tourKind];
+    if (tourTime >= path.times.back()) {
+        myCamera.setLookAt(path.keys.back().position, path.keys.back().target);
         uploadView();
         stopTour();
         return;
     }
 
     int i = 0;
-    while (tourKeyTimes[i + 1] < tourTime) i++;
-    float t = (tourTime - tourKeyTimes[i]) / (tourKeyTimes[i + 1] - tourKeyTimes[i]);
+    while (path.times[i + 1] < tourTime) i++;
+    float t = (tourTime - path.times[i]) / (path.times[i + 1] - path.times[i]);
 
-    auto key = [](int k) { return TOUR[glm::clamp(k, 0, (int)TOUR.size() - 1)]; };
+    auto key = [&](int k) { return path.keys[glm::clamp(k, 0, (int)path.keys.size() - 1)]; };
     glm::vec3 position = catmullRom(key(i - 1).position, key(i).position, key(i + 1).position, key(i + 2).position, t);
     glm::vec3 target = catmullRom(key(i - 1).target, key(i).target, key(i + 1).target, key(i + 2).target, t);
 

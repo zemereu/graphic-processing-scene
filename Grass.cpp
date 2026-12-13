@@ -12,6 +12,7 @@ GLuint grassMapFBO = 0, grassMapTexture = 0, grassMapDepthRBO = 0;
 GLuint grassVAO = 0, grassVBO = 0;
 GLuint tuftVAO = 0, tuftVBO = 0, tuftTexture = 0;
 const int GRASS_MAP_TEXTURE_UNIT = 10;
+const int GROUND_MAP_TEXTURE_UNIT = 14;   // the same map, kept bound for the water (basic.frag)
 
 // world -> grass map
 glm::mat4 grassMapMatrix() {
@@ -50,6 +51,15 @@ void initGrass() {
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(0, 0, sceneWidth, sceneHeight);
     applyLighting();
+
+    // the water reads the map's heights too: how deep it is (its color) and where it meets the shore (foam)
+    glActiveTexture(GL_TEXTURE0 + GROUND_MAP_TEXTURE_UNIT);
+    glBindTexture(GL_TEXTURE_2D, grassMapTexture);
+    glActiveTexture(GL_TEXTURE0);
+    myBasicShader.useShaderProgram();
+    myBasicShader.setInt("groundMap", GROUND_MAP_TEXTURE_UNIT);
+    myBasicShader.setFloat("worldHalfSize", WORLD_HALF_SIZE);
+    myBasicShader.setFloat("waterLevel", WATER_LEVEL);
 
     const float blade[] = { -1.0f, 0.0f,  1.0f, 0.0f,  -0.8f, 0.4f,  0.8f, 0.4f,  -0.5f, 0.75f,  0.5f, 0.75f,  0.0f, 1.0f };
     glGenVertexArrays(1, &grassVAO);
@@ -116,6 +126,7 @@ static void setGrassUniforms(gps::Shader& shader, int grid, float spacing) {
     shader.setVec3("lightColor", lightColor);
     shader.setVec2("cloudOffset", cloudOffset);
     shader.setFloat("cloudCover", cloudCover());
+    shader.setFloat("cloudOvercast", overcast);
     glm::vec3 ambient = glm::mix(glm::vec3(0.02f, 0.02f, 0.035f), glm::vec3(0.11f, 0.13f, 0.17f), dayFactor);
     shader.setVec3("ambientColor", ambient);
     std::vector<glm::vec3> lamps;

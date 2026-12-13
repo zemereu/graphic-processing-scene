@@ -22,6 +22,108 @@ uniform float fade;
 uniform float gloom;
 uniform float grainSeed;
 
+uniform sampler2D depthTexture;
+uniform vec2 nearFar;
+uniform float aspect;
+
+// lens flare: a glare and ghosts for the sun and the floodlights that look into the camera
+#define MAX_FLARES 6
+uniform int flareCount;
+uniform vec3 flareSource[MAX_FLARES];   // xy = on the screen (0..1), z = meters from the camera (0 = the sun)
+uniform vec3 flareColor[MAX_FLARES];
+
+// photo mode: depth of field, focused on what is in the middle of the screen
+uniform bool depthOfField;
+uniform float aperture;
+
+// debug views: 1 depth, 2 ambient occlusion, 3 bloom, 4 god rays and light beams; from 5 on the scene
+// shader draws them (normals, cascades...) and they are shown as they are
+uniform int debugView;
+
+const vec2 DISC[16] = vec2[](
+    vec2(-0.94201624f, -0.39906216f), vec2(0.94558609f, -0.76890725f), vec2(-0.09418410f, -0.92938870f),
+    vec2(0.34495938f, 0.29387760f), vec2(-0.91588581f, 0.45771432f), vec2(-0.81544232f, -0.87912464f),
+    vec2(-0.38277543f, 0.27676845f), vec2(0.97484398f, 0.75648379f), vec2(0.44323325f, -0.97511554f),
+    vec2(0.53742981f, -0.47373420f), vec2(-0.26496911f, -0.41893023f), vec2(0.79197514f, 0.19090188f),
+    vec2(-0.24188840f, 0.99706507f), vec2(-0.81409955f, 0.91437590f), vec2(0.19984126f, 0.78641367f),
+    vec2(0.14383161f, -0.14100790f));
+
+float linearDepthAt(vec2 uv)
+{
+    float d = texture(depthTexture, uv).r;
+    return nearFar.x * nearFar.y / (nearFar.y - d * (nearFar.y - nearFar.x));
+}
+
+// how much of a light is not hidden: 5 x 5 depth samples around it
+float flareVisibility(vec3 source)
+{
+    float visible = 0.0f;
+    for (int x = -2; x <= 2; x++) {
+        for (int y = -2; y <= 2; y++) {
+            vec2 uv = source.xy + vec2(x / aspect, y) * 0.004f;
+            float d = texture(depthTexture, uv).r;
+            visible += source.z <= 0.0f ? step(0.99999f, d)                         // the sun: only the sky
+                                         : step(source.z - 2.0f, linearDepthAt(uv));   // nothing nearer than it
+        }
+    }
+    return visible / 25.0f;
+}
+
+vec3 lensFlare(vec2 uv)
+{
+    const float GHOST_AT[5] = float[](0.4f, 0.7f, 1.15f, 1.5f, 1.9f);
+    const float GHOST_SIZE[5] = float[](0.025f, 0.06f, 0.035f, 0.1f, 0.05f);
+    const vec3 GHOST_TINT[5] = vec3[](vec3(1.0f, 0.6f, 0.3f), vec3(0.35f, 0.75f, 1.0f), vec3(1.0f, 0.95f, 0.55f),
+                                      vec3(0.45f, 1.0f, 0.6f), vec3(0.8f, 0.5f, 1.0f));
+    vec2 squash = vec2(aspect, 1.0f);
+    vec3 sum = vec3(0.0f);
+    for (int i = 0; i < flareCount; i++) {
+        vec3 source = flareSource[i];
+        float visible = flareVisibility(source);
+        if (visible <= 0.0f) continue;
+        vec2 d = (uv - source.xy) * squash;
+        float glare = exp(-length(d) * 16.0f) * 0.7f + exp(-abs(d.y) * 300.0f) * exp(-abs(d.x) * 2.5f) * 0.35f;
+        vec3 c = glare * flareColor[i];
+        // ghosts: reflections inside the lens, on the line from the light through the middle of the screen
+        vec2 axis = vec2(0.5f) - source.xy;
+        for (int g = 0; g < 5; g++) {
+            vec2 at = source.xy + axis * GHOST_AT[g];
+            float r = length((uv - at) * squash);
+            float disc = smoothstep(GHOST_SIZE[g], GHOST_SIZE[g] * 0.75f, r);
+            c += disc * 0.06f * GHOST_TINT[g] * flareColor[i];
+        }
+        sum += c * visible;
+    }
+    return sum;
+}
+
+// how blurred a point is, in screen heights: by how far its depth is from the focus
+float circleOfConfusion(float depth, float focus)
+{
+    return clamp(aperture * abs(depth - focus) / (depth * max(focus, 0.5f)) * 0.5f, 0.0f, 0.02f);
+}
+
+// depth of field: each pixel gathers a disc of neighbours as wide as it is out of focus; a sharp neighbour
+// in front does not bleed into the blur behind it (its own circle is what counts)
+vec3 depthOfFieldColor(vec2 uv)
+{
+    float focus = linearDepthAt(vec2(0.5f));
+    float coc = circleOfConfusion(linearDepthAt(uv), focus);
+    vec3 sum = texture(screenTexture, uv).rgb;
+    float weight = 1.0f;
+    if (coc < 0.0008f) return sum;
+    float angle = 6.2832f * fract(sin(dot(gl_FragCoord.xy, vec2(12.9898f, 78.233f))) * 43758.5453f);
+    mat2 turn = mat2(cos(angle), sin(angle), -sin(angle), cos(angle));
+    for (int k = 0; k < 16; k++) {
+        vec2 at = uv + turn * DISC[k] * coc * vec2(1.0f / aspect, 1.0f);
+        float sampleCoc = circleOfConfusion(linearDepthAt(at), focus);
+        float w = smoothstep(0.0f, coc, sampleCoc + 0.0005f);
+        sum += texture(screenTexture, at).rgb * w;
+        weight += w;
+    }
+    return sum / weight;
+}
+
 // the "Russian winter" color grade
 vec3 gloomGrade(vec3 c)
 {
@@ -45,8 +147,29 @@ vec3 acesFilm(vec3 x)
 
 void main()
 {
+    if (debugView >= 5) {   // drawn by the scene shader: shown as it is
+        fColor = vec4(texture(screenTexture, texCoords).rgb, 1.0f);
+        return;
+    }
+    if (debugView == 1) {
+        fColor = vec4(vec3(pow(clamp(linearDepthAt(texCoords) / 600.0f, 0.0f, 1.0f), 0.5f)), 1.0f);
+        return;
+    }
+    if (debugView == 2) {
+        fColor = vec4(vec3(texture(ssaoTexture, texCoords).r), 1.0f);
+        return;
+    }
+    if (debugView == 3) {
+        fColor = vec4(acesFilm(texture(bloomTexture, texCoords).rgb), 1.0f);
+        return;
+    }
+    if (debugView == 4) {
+        fColor = vec4(acesFilm(texture(godRaysTexture, texCoords).rgb + texture(lightBeamsTexture, texCoords).rgb), 1.0f);
+        return;
+    }
     float ao = mix(1.0f, texture(ssaoTexture, texCoords).r, ssaoStrength);
-    vec3 hdr = texture(screenTexture, texCoords).rgb * ao
+    vec3 scene = depthOfField ? depthOfFieldColor(texCoords) : texture(screenTexture, texCoords).rgb;
+    vec3 hdr = scene * ao + lensFlare(texCoords)
              + bloomStrength * texture(bloomTexture, texCoords).rgb
              + godRaysStrength * texture(godRaysTexture, texCoords).rgb
              + lightBeamsStrength * texture(lightBeamsTexture, texCoords).rgb;

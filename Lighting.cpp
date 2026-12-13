@@ -172,6 +172,7 @@ void renderSkybox() {
     skyboxShader.setVec3("cameraPos", cameraPosition());
     skyboxShader.setVec2("cloudOffset", cloudOffset);
     skyboxShader.setFloat("cloudCover", cloudCover());
+    skyboxShader.setFloat("cloudOvercast", overcast);
     skyboxShader.setInt("volumetricClouds", volumetricCloudsEnabled && !reflectionPass);   // the reflection: flat, cheaper
     daySky.Draw(skyboxShader, view, projection);
     applyViewMode();
@@ -180,6 +181,7 @@ void renderSkybox() {
 bool shadowsEnabled = true;
 bool showShadowMap = false;
 GLuint depthMapFBO = 0, depthMapTexture = 0;
+bool softShadowsEnabled = true;
 gps::Shader depthMapShader;
 glm::mat4 lightSpaceMatrices[SHADOW_CASCADES];
 float cascadeTexel[SHADOW_CASCADES];
@@ -440,6 +442,7 @@ void bindShadowMaps() {
     glBindTexture(GL_TEXTURE_2D_ARRAY, depthMapTexture);
     myBasicShader.setInt("shadowMap", SHADOW_MAP_TEXTURE_UNIT);
 
+    myBasicShader.setInt("softShadows", softShadowsEnabled);
     int spotShadows = (shadowsEnabled && floodlightsOn) ? (int)glm::min(SPOT_LIGHTS.size(), (size_t)4) : 0;
     myBasicShader.setInt("numSpotShadows", spotShadows);
     myBasicShader.setMat4s("spotLightSpace", 4, &spotLightSpaceMatrices[0]);

@@ -2,6 +2,7 @@
 #include "Scene.hpp"
 
 #include <fstream>
+#include <map>
 #include <algorithm>
 #include <cfloat>
 #include <random>
@@ -89,7 +90,10 @@ int pickNextLane(int lane) {
 }
 
 // the cars are spread over the lanes (not the junctions), at least 12 m apart
+static void initTrafficSignals();
+
 void initTraffic() {
+    initTrafficSignals();
     cars.clear();
     for (TrafficLane& lane : trafficLanes) lane.occupants = 0;
     std::vector<int> roads;
@@ -144,6 +148,61 @@ void initTraffic() {
     }
 }
 
+bool trafficLightsEnabled = true;
+std::vector<TrafficSignal> trafficSignals;
+static std::vector<int> laneSignal;         // for each lane, its signal (-1 = none)
+static std::vector<float> junctionOffset;   // the junctions do not all switch at the same moment
+static float trafficClock = 0.0f;
+
+static void initTrafficSignals() {
+    trafficSignals.clear();
+    laneSignal.assign(trafficLanes.size(), -1);
+    std::map<int, std::vector<int>> approaches;   // junction -> the roads that end at it
+    int junctions = 0;
+    for (int i = 0; i < (int)trafficLanes.size(); i++) {
+        junctions = glm::max(junctions, trafficLanes[i].junction + 1);
+        if (trafficLanes[i].junction >= 0) continue;
+        for (int next : trafficLanes[i].next) {
+            if (trafficLanes[next].junction >= 0) {
+                approaches[trafficLanes[next].junction].push_back(i);
+                break;
+            }
+        }
+    }
+    junctionOffset.assign(junctions, 0.0f);
+    float cycle = 2.0f * (SIGNAL_GREEN_TIME + SIGNAL_AMBER_TIME + SIGNAL_ALL_RED_TIME);
+    for (auto& entry : approaches) {
+        if (entry.second.size() < 3) continue;   // a bend or a merge: no lights
+        junctionOffset[entry.first] = fmod(entry.first * 7.3f, cycle);
+        for (int lane : entry.second) {
+            const std::vector<glm::vec3>& p = trafficLanes[lane].points;
+            glm::vec3 end = p.back();
+            glm::vec3 dir = glm::normalize(end - p[p.size() - 2]);
+            glm::vec3 side = glm::normalize(glm::cross(dir, glm::vec3(0.0f, 1.0f, 0.0f)));   // right of the road
+            glm::vec3 base = end + side * 4.0f - dir * 1.5f;
+            base.y = end.y - 0.25f;
+            glm::mat4 m(1.0f);
+            m[0] = glm::vec4(-dir, 0.0f);   // the lights face the cars that come
+            m[1] = glm::vec4(0.0f, 1.0f, 0.0f, 0.0f);
+            m[2] = glm::vec4(glm::cross(-dir, glm::vec3(0.0f, 1.0f, 0.0f)), 0.0f);
+            m[3] = glm::vec4(base, 1.0f);
+            int phase = fabs(dir.x) > fabs(dir.z) ? 0 : 1;
+            laneSignal[lane] = (int)trafficSignals.size();
+            trafficSignals.push_back({ lane, entry.first, phase, m });
+        }
+    }
+}
+
+SignalState signalState(const TrafficSignal& signal) {
+    if (!trafficLightsEnabled) return SIGNAL_GREEN;
+    float half = SIGNAL_GREEN_TIME + SIGNAL_AMBER_TIME + SIGNAL_ALL_RED_TIME;
+    float t = fmod(trafficClock + junctionOffset[signal.junction], 2.0f * half) - (signal.phase == 1 ? half : 0.0f);
+    if (t < 0.0f) t += 2.0f * half;
+    if (t < SIGNAL_GREEN_TIME) return SIGNAL_GREEN;
+    if (t < SIGNAL_GREEN_TIME + SIGNAL_AMBER_TIME) return SIGNAL_AMBER;
+    return SIGNAL_RED;
+}
+
 bool junctionFree(int lane) {
     const TrafficLane& curve = trafficLanes[lane];
     for (int other : curve.conflicts) {
@@ -155,6 +214,7 @@ bool junctionFree(int lane) {
 void updateTraffic() {
     if (!trafficEnabled || trafficLanes.empty()) return;
     float dt = glm::min(deltaTime, 0.1f);
+    trafficClock += dt;
     std::vector<std::vector<int>> onLane(trafficLanes.size());
     for (int i = 0; i < (int)cars.size(); i++) onLane[cars[i].lane].push_back(i);
     for (std::vector<int>& list : onLane) {
@@ -182,6 +242,14 @@ void updateTraffic() {
                                firstCar(next.next[0]) < 2.0f * half(i) + CAR_GAP;
                 // a busy junction: wait before it, not in it
                 if (lane.junction < 0 && blocked && car.waited < 8.0f) gap = glm::min(gap, toEnd - half(i) + 1.0f);
+                // the traffic light: stop at red; at amber too, unless too close to stop
+                if (lane.junction < 0 && laneSignal[car.lane] >= 0) {
+                    SignalState state = signalState(trafficSignals[laneSignal[car.lane]]);
+                    float stopping = car.speed * car.speed / (2.0f * 5.0f) + 1.0f;
+                    if (state == SIGNAL_RED || (state == SIGNAL_AMBER && toEnd - half(i) > stopping)) {
+                        gap = glm::min(gap, toEnd - half(i) + 1.0f);
+                    }
+                }
             }
         }
         if (car.route >= 0 && !trolleyStops.empty()) {

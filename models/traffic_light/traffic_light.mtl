@@ -1,0 +1,7 @@
+newmtl Steel
+Ns 32
+Ka 1 1 1
+Kd 0.35 0.37 0.35
+Ks 0.4 0.4 0.4
+illum 2
+map_Kd steel.jpg

@@ -1,5 +1,6 @@
 uniform float cloudCover;    // how dark a cloud's shadow is, 0 = no clouds
 uniform vec2 cloudOffset;    // meters the clouds have drifted with the wind
+uniform float cloudOvercast; // 0..1: rain or snow coming, the clouds spread over the whole sky
 
 const float CLOUD_HEIGHT = 1200.0f;   // meters
 const float CLOUD_SIZE = 600.0f;      // meters, about the size of one cloud
@@ -27,7 +28,8 @@ float cloudNoiseAt(vec2 xz)
 
 float cloudDensity(float n)
 {
-    return smoothstep(0.48f, 0.62f, n);
+    float threshold = mix(0.48f, 0.12f, cloudOvercast);
+    return smoothstep(threshold, threshold + 0.14f, n);
 }
 
 // cloud shadows: follow the ray from p towards the sun up to the cloud layer

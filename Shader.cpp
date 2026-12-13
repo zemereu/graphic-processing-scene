@@ -5,9 +5,13 @@
 #include <glm/gtc/type_ptr.hpp>
 
 namespace gps {
-    GLint Shader::location(GLuint program, const std::string& name) {
+    static std::unordered_map<GLuint, std::unordered_map<std::string, GLint>>& locationCache() {
         static std::unordered_map<GLuint, std::unordered_map<std::string, GLint>> cache;
-        std::unordered_map<std::string, GLint>& names = cache[program];
+        return cache;
+    }
+
+    GLint Shader::location(GLuint program, const std::string& name) {
+        std::unordered_map<std::string, GLint>& names = locationCache()[program];
         auto found = names.find(name);
         if (found != names.end()) return found->second;
         GLint loc = glGetUniformLocation(program, name.c_str());
@@ -118,30 +122,105 @@ namespace gps {
         }
     }
 
-    void Shader::loadShader(std::string vertexShaderFileName, std::string fragmentShaderFileName) {
+    // compiles and links a program; 0 if something failed (the errors are printed)
+    GLuint Shader::build(const std::string& vertexShaderFileName, const std::string& fragmentShaderFileName) {
+        GLint compiled = 0, vertexOk = 0, linked = 0;
         std::string v = readShaderFile(vertexShaderFileName);
         const GLchar* vertexShaderString = v.c_str();
-        GLuint vertexShader;
-        vertexShader = glCreateShader(GL_VERTEX_SHADER);
+        GLuint vertexShader = glCreateShader(GL_VERTEX_SHADER);
         glShaderSource(vertexShader, 1, &vertexShaderString, NULL);
         glCompileShader(vertexShader);
         shaderCompileLog(vertexShader);
+        glGetShaderiv(vertexShader, GL_COMPILE_STATUS, &vertexOk);
 
         std::string f = readShaderFile(fragmentShaderFileName);
         const GLchar* fragmentShaderString = f.c_str();
-        GLuint fragmentShader;
-        fragmentShader = glCreateShader(GL_FRAGMENT_SHADER);
+        GLuint fragmentShader = glCreateShader(GL_FRAGMENT_SHADER);
         glShaderSource(fragmentShader, 1, &fragmentShaderString, NULL);
         glCompileShader(fragmentShader);
         shaderCompileLog(fragmentShader);
+        glGetShaderiv(fragmentShader, GL_COMPILE_STATUS, &compiled);
 
-        this->shaderProgram = glCreateProgram();
-        glAttachShader(this->shaderProgram, vertexShader);
-        glAttachShader(this->shaderProgram, fragmentShader);
-        glLinkProgram(this->shaderProgram);
+        GLuint program = glCreateProgram();
+        glAttachShader(program, vertexShader);
+        glAttachShader(program, fragmentShader);
+        glLinkProgram(program);
         glDeleteShader(vertexShader);
         glDeleteShader(fragmentShader);
-        shaderLinkLog(this->shaderProgram);
+        shaderLinkLog(program);
+        glGetProgramiv(program, GL_LINK_STATUS, &linked);
+        if (!vertexOk || !compiled || !linked) {
+            std::cout << "  in " << vertexShaderFileName << " / " << fragmentShaderFileName << std::endl;
+            glDeleteProgram(program);
+            return 0;
+        }
+        return program;
+    }
+
+    static std::vector<Shader*>& allShaders() {
+        static std::vector<Shader*> shaders;
+        return shaders;
+    }
+
+    void Shader::loadShader(std::string vertexShaderFileName, std::string fragmentShaderFileName) {
+        vertexFile = vertexShaderFileName;
+        fragmentFile = fragmentShaderFileName;
+        this->shaderProgram = build(vertexFile, fragmentFile);
+        if (std::find(allShaders().begin(), allShaders().end(), this) == allShaders().end()) allShaders().push_back(this);
+    }
+
+    // the values of every uniform of one program, set again in another (by name): the new program
+    // starts where the old one was, with the settings made once at the start too
+    static void copyUniforms(GLuint from, GLuint to) {
+        GLint count = 0;
+        glGetProgramiv(from, GL_ACTIVE_UNIFORMS, &count);
+        glUseProgram(to);
+        for (GLint u = 0; u < count; u++) {
+            GLchar name[256];
+            GLint size = 0;
+            GLenum type = 0;
+            glGetActiveUniform(from, (GLuint)u, sizeof(name), NULL, &size, &type, name);
+            std::string base(name);
+            if (base.size() > 3 && base.compare(base.size() - 3, 3, "[0]") == 0) base.resize(base.size() - 3);
+            for (GLint e = 0; e < size; e++) {
+                std::string element = size > 1 ? base + "[" + std::to_string(e) + "]" : std::string(name);
+                GLint src = glGetUniformLocation(from, element.c_str());
+                GLint dst = glGetUniformLocation(to, element.c_str());
+                if (src < 0 || dst < 0) continue;
+                GLfloat f[16];
+                GLint i[4];
+                switch (type) {
+                case GL_FLOAT: glGetUniformfv(from, src, f); glUniform1fv(dst, 1, f); break;
+                case GL_FLOAT_VEC2: glGetUniformfv(from, src, f); glUniform2fv(dst, 1, f); break;
+                case GL_FLOAT_VEC3: glGetUniformfv(from, src, f); glUniform3fv(dst, 1, f); break;
+                case GL_FLOAT_VEC4: glGetUniformfv(from, src, f); glUniform4fv(dst, 1, f); break;
+                case GL_FLOAT_MAT3: glGetUniformfv(from, src, f); glUniformMatrix3fv(dst, 1, GL_FALSE, f); break;
+                case GL_FLOAT_MAT4: glGetUniformfv(from, src, f); glUniformMatrix4fv(dst, 1, GL_FALSE, f); break;
+                case GL_INT_VEC2: glGetUniformiv(from, src, i); glUniform2iv(dst, 1, i); break;
+                default: glGetUniformiv(from, src, i); glUniform1iv(dst, 1, i); break;   // int, bool, samplers
+                }
+            }
+        }
+    }
+
+    int Shader::reloadAll() {
+        int failed = 0;
+        GLint current = 0;
+        glGetIntegerv(GL_CURRENT_PROGRAM, &current);
+        for (Shader* shader : allShaders()) {
+            GLuint program = shader->build(shader->vertexFile, shader->fragmentFile);
+            if (!program) {   // keeps the old program: the scene goes on as it was
+                failed++;
+                continue;
+            }
+            copyUniforms(shader->shaderProgram, program);
+            if ((GLint)shader->shaderProgram == current) current = (GLint)program;
+            glDeleteProgram(shader->shaderProgram);
+            locationCache().erase(shader->shaderProgram);   // its id may be given to a later program
+            shader->shaderProgram = program;
+        }
+        glUseProgram((GLuint)current);
+        return failed;
     }
 
     void Shader::useShaderProgram() {

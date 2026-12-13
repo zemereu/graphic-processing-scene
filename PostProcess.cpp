@@ -44,6 +44,8 @@ void initPostProcess() {
     ssaoShader.setVec3s("kernel", SSAO_SAMPLES, &ssaoKernel[0]);
 }
 
+static void createFinishBuffers(int width, int height);
+
 // the half-resolution targets of the effects (made again when the window changes size)
 void createPostProcessBuffers(int width, int height) {
     int w = glm::max(width / 2, 1), h = glm::max(height / 2, 1);
@@ -53,6 +55,7 @@ void createPostProcessBuffers(int width, int height) {
     }
     createTarget(godRaysFBO, godRaysTexture, w, h, GL_RGBA16F);
     for (int i = 0; i < 2; i++) createTarget(volumetricFBO[i], volumetricTexture[i], w, h, GL_RGBA16F);
+    createFinishBuffers(width, height);
     createTarget(luminanceFBO, luminanceTexture, w, h, GL_R16F);
     glBindTexture(GL_TEXTURE_2D, luminanceTexture);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_NEAREST);
@@ -60,7 +63,31 @@ void createPostProcessBuffers(int width, int height) {
     glBindTexture(GL_TEXTURE_2D, 0);
 }
 
+// the final picture before the antialiasing and sharpening passes (colors for the screen, 8 bits sRGB)
+static GLuint ldrFBO = 0, ldrTexture = 0, aaFBO = 0, aaTexture = 0;
+static gps::Shader fxaaShader, sharpenShader;
+const char* DEBUG_VIEW_NAMES[DEBUG_VIEWS] = { "Off", "Depth", "Ambient occlusion", "Bloom", "God rays / light beams",
+                                             "Normals", "Shadow cascades", "Albedo (textures)", "Lighting only" };
+bool fxaaEnabled = false;
+bool sharpenEnabled = true;
+float sharpness = 0.4f;
+bool lensFlareEnabled = true;
+bool depthOfFieldEnabled = false;
+float aperture = 1.0f;
+int debugView = 0;
+
+static void createFinishBuffers(int width, int height) {
+    createTarget(ldrFBO, ldrTexture, width, height, GL_SRGB8_ALPHA8);
+    createTarget(aaFBO, aaTexture, width, height, GL_SRGB8_ALPHA8);
+    if (!fxaaShader.shaderProgram) {
+        fxaaShader.loadShader("shaders/screen.vert", "shaders/fxaa.frag");
+        sharpenShader.loadShader("shaders/screen.vert", "shaders/sharpen.frag");
+    }
+}
+
 void deletePostProcessBuffers() {
+    deleteTarget(ldrFBO, ldrTexture);
+    deleteTarget(aaFBO, aaTexture);
     for (int i = 0; i < 2; i++) {
         deleteTarget(bloomFBO[i], bloomTexture[i]);
         deleteTarget(ssaoFBO[i], ssaoTexture[i]);
@@ -160,7 +187,7 @@ void renderLightBeams() {
     volumetricShader.setInt("spotShadowMaps", 1);
     volumetricShader.setMat4("invProjection", glm::inverse(projection));
     volumetricShader.setMat4("invView", glm::inverse(view));
-    float density = 0.007f + (fogEnabled ? fogDensity * 8.0f : 0.0f) + ((rainEnabled || snowEnabled) ? 0.015f : 0.0f);
+    float density = 0.007f + (fogEnabled ? fogDensity * 8.0f : 0.0f) + 0.015f * precipitation;
     volumetricShader.setFloat("density", density);
     volumetricShader.setFloat("maxDistance", LIGHT_BEAM_DISTANCE);
     volumetricShader.setInt("steps", LIGHT_BEAM_STEPS);
@@ -264,9 +291,55 @@ void renderPostProcess() {
 }
 
 // draws the resolved scene over the whole window
+// the lights that can flare: the sun by day, the floodlights that face the camera, the nearest headlights
+static void setLensFlares(gps::Shader& shader) {
+    std::vector<glm::vec3> sources, colors;
+    glm::vec3 camera = cameraPosition();
+    auto onScreen = [&](const glm::vec3& p, glm::vec2& uv) {
+        glm::vec4 clip = projection * view * glm::vec4(p, 1.0f);
+        if (clip.w <= 0.0f) return false;
+        uv = glm::vec2(clip) / clip.w * 0.5f + 0.5f;
+        return uv.x > -0.1f && uv.x < 1.1f && uv.y > -0.1f && uv.y < 1.1f;
+    };
+    glm::vec2 sunUv;
+    float sun = sunOnScreen(sunUv) * (1.0f - overcast);
+    if (sun > 0.0f) {
+        sources.push_back(glm::vec3(sunUv, 0.0f));
+        colors.push_back(lightColor * sun * 0.6f);
+    }
+    if (floodlightsOn) {
+        for (const SpotLight& spot : SPOT_LIGHTS) {
+            glm::vec2 uv;
+            if (sources.size() >= 6 || !onScreen(spot.position, uv)) continue;
+            float facing = glm::dot(glm::normalize(spot.target - spot.position), glm::normalize(camera - spot.position));
+            if (facing < 0.5f) continue;
+            sources.push_back(glm::vec3(uv, glm::distance(camera, spot.position)));
+            colors.push_back(glm::vec3(1.0f, 0.97f, 0.92f) * glm::smoothstep(0.5f, 0.95f, facing) * 1.5f);
+        }
+    }
+    shader.setInt("flareCount", lensFlareEnabled ? (int)sources.size() : 0);
+    if (lensFlareEnabled && !sources.empty()) {
+        shader.setVec3s("flareSource", (int)sources.size(), &sources[0]);
+        shader.setVec3s("flareColor", (int)colors.size(), &colors[0]);
+    }
+}
+
+// a full-screen pass of a finishing shader from one picture into the next
+static void finishPass(gps::Shader& shader, GLuint source, GLuint target) {
+    shader.useShaderProgram();
+    shader.setInt("image", 0);
+    shader.setVec2("texelSize", glm::vec2(1.0f / sceneWidth, 1.0f / sceneHeight));
+    shader.setFloat("sharpness", sharpness);
+    bindTexture(0, source);
+    glBindFramebuffer(GL_FRAMEBUFFER, target);
+    drawFullscreen();
+}
+
 void renderScreenQuad() {
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
     glDisable(GL_DEPTH_TEST);
+    bool fxaa = fxaaEnabled && debugView == 0, sharpen = sharpenEnabled && debugView == 0;
+    if (fxaa || sharpen) glBindFramebuffer(GL_FRAMEBUFFER, ldrFBO);
     screenShader.useShaderProgram();
     bool active = postProcessActive();
     screenShader.setInt("screenTexture", 0);
@@ -293,7 +366,19 @@ void renderScreenQuad() {
     screenShader.setFloat("fade", screenFade);
     screenShader.setFloat("gloom", gloomFilter);
     screenShader.setFloat("grainSeed", (float)fmod(glfwGetTime() * 7.13, 100.0));
+    bindTexture(6, resolveDepthTexture);
+    glActiveTexture(GL_TEXTURE0);
+    screenShader.setInt("depthTexture", 6);
+    screenShader.setVec2("nearFar", glm::vec2(nearPlane, FAR_PLANE));
+    screenShader.setFloat("aspect", (float)sceneWidth / (float)glm::max(sceneHeight, 1));
+    screenShader.setInt("depthOfField", depthOfFieldEnabled && debugView == 0);
+    screenShader.setFloat("aperture", aperture);
+    screenShader.setInt("debugView", debugView);
+    setLensFlares(screenShader);
     drawFullscreen();
+    // FXAA, then sharpening, each from one picture into the next and the last one into the window
+    if (fxaa) finishPass(fxaaShader, ldrTexture, sharpen ? aaFBO : 0);
+    if (sharpen) finishPass(sharpenShader, fxaa ? aaTexture : ldrTexture, 0);
     glEnable(GL_DEPTH_TEST);
     applyViewMode();
 }

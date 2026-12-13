@@ -30,7 +30,7 @@ static const std::vector<BoolSetting>& boolSettings() {
     static const std::vector<BoolSetting> list = {
         { "panel", &showUI }, { "flat_shading", &flatShading }, { "day_cycle", &dayCycleRunning },
         { "fog", &fogEnabled }, { "lightning", &lightningEnabled },
-        { "traffic", &trafficEnabled }, { "people", &pedestriansEnabled }, { "birds", &birdsEnabled },
+        { "traffic", &trafficEnabled }, { "traffic_lights", &trafficLightsEnabled }, { "people", &pedestriansEnabled }, { "birds", &birdsEnabled },
         { "smoke", &smokeEnabled }, { "grass", &grassEnabled }, { "flowers", &flowersEnabled },
         { "collisions", &collisionsEnabled }, { "sound", &soundEnabled },
         { "shadows", &shadowsEnabled }, { "shadow_cascades", &showShadowMap }, { "ssao", &ssaoEnabled },
@@ -38,6 +38,8 @@ static const std::vector<BoolSetting>& boolSettings() {
         { "water_reflections", &reflectionsEnabled }, { "auto_exposure", &autoExposureEnabled },
         { "clouds", &cloudShadowsEnabled }, { "volumetric_clouds", &volumetricCloudsEnabled },
         { "antialiasing", &antialiasingEnabled },
+        { "lens_flare", &lensFlareEnabled }, { "fxaa", &fxaaEnabled }, { "sharpen", &sharpenEnabled },
+        { "leaves", &leavesEnabled }, { "soft_shadows", &softShadowsEnabled }, { "ssr", &ssrEnabled },
         { "mesh_culling", &meshCullingEnabled }, { "occlusion_culling", &occlusionCullingEnabled },
         { "shadow_cache", &shadowCacheEnabled }, { "instancing", &instancingEnabled },
         { "small_detail_lod", &smallDetailLodEnabled },
@@ -53,7 +55,7 @@ static const std::vector<IntSetting>& intSettings() {
 static const std::vector<FloatSetting>& floatSettings() {
     static const std::vector<FloatSetting> list = {
         { "time_of_day", &timeOfDay }, { "fog_density", &fogDensity }, { "winter_filter", &gloomFilter },
-        { "wind_speed", &windSpeed }, { "wind_direction", &windDirection },
+        { "wind_speed", &windSpeed }, { "wind_direction", &windDirection }, { "sharpness", &sharpness },
     };
     return list;
 }
@@ -106,6 +108,7 @@ void loadSettings() {
     read("snow", snow);
     setRain(rain != 0);
     if (snow) setSnow(true);
+    skipWeatherTransition();
 
     std::istringstream camera(values.count("camera") ? values["camera"] : "");
     glm::vec3 p;

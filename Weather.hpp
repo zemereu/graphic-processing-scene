@@ -10,6 +10,14 @@ glm::vec2 windDirectionVector();
 glm::vec2 windVelocity();
 extern gps::Shader rainShader;
 
+// weather transitions: with rain or snow on, the clouds close in first (overcast), then the drops start and
+// grow denser (precipitation); turned off, they thin out and the sky clears
+extern float overcast;        // 0..1
+extern float precipitation;   // 0..1
+const float OVERCAST_TIME = 20.0f;        // seconds for the sky to close or clear
+const float PRECIPITATION_TIME = 12.0f;   // seconds for the rain to reach full strength or stop
+void skipWeatherTransition();             // straight to the end (the settings loaded at start)
+
 extern float wetness;
 const float WETTING_TIME = 20.0f;   // seconds
 const float DRYING_TIME = 60.0f;
@@ -35,6 +43,9 @@ const float LIGHTNING_MIN_DELAY = 4.0f;   // seconds between strikes
 const float LIGHTNING_MAX_DELAY = 12.0f;
 const glm::vec3 LIGHTNING_COLOR(2.4f, 2.6f, 3.2f);
 
+extern bool leavesEnabled;
+void initLeaves();
+void renderLeaves();
 void initRain();
 void updateWeather();
 void setRain(bool on);

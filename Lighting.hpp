@@ -67,6 +67,7 @@ const float SHADOW_CASTER_RANGE = 1500.0f;
 extern bool shadowsEnabled;
 extern bool showShadowMap;
 extern GLuint depthMapFBO, depthMapTexture;
+extern bool softShadowsEnabled;   // PCSS on the sun's shadows (High)
 extern gps::Shader depthMapShader;
 extern glm::mat4 lightSpaceMatrices[SHADOW_CASCADES];
 extern GLuint shadowPreviewTexture[SHADOW_CASCADES];

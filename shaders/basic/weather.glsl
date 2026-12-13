@@ -1,6 +1,30 @@
 uniform float wetness;
+uniform float rainAmount;   // 0..1: how hard it rains now (drops in the puddles)
 uniform float snowCover;
 uniform int groundUse;
+
+// rain drops in the puddles: in each cell of a grid a drop falls at its own moment, a ring widens from it
+// and fades; the rings bend the puddle's normal
+vec2 rippleSlope(vec2 p)
+{
+    const float CELL = 0.5f;
+    vec2 slope = vec2(0.0f);
+    vec2 cell = floor(p / CELL);
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            vec2 c = cell + vec2(x, y);
+            float h = fract(sin(dot(c, vec2(127.1f, 311.7f))) * 43758.5453f);
+            vec2 center = (c + vec2(fract(h * 13.7f), fract(h * 71.3f))) * CELL;
+            float t = fract(time * 1.3f + h);       // the ring's age, 0..1 (a drop per cell every 0.8 s)
+            vec2 d = p - center;
+            float r = length(d);
+            float ring = r - t * 0.45f;             // the ring widens to 45 cm
+            float wave = sin(ring * 45.0f) * exp(-ring * ring * 300.0f) * (1.0f - t) * (1.0f - t);
+            slope += wave * d / max(r, 1e-3f);
+        }
+    }
+    return slope;
+}
 
 float wet = 0.0f;
 float puddle = 0.0f;
@@ -16,9 +40,15 @@ void weatherSurface()
         vec2 ground = worldPos.xz;
         float n = 0.65f * valueNoise(ground * 0.22f) + 0.35f * valueNoise(ground * 0.9f);
         if (surfaceMode == 0) {
-            puddle = up * smoothstep(0.64f, 0.69f, n) * smoothstep(0.4f, 1.0f, wetness);
+            // the puddles fill the hollows first and shrink back into them as the ground dries
+            float level = mix(0.86f, 0.63f, smoothstep(0.25f, 1.0f, wetness));
+            puddle = up * smoothstep(level, level + 0.05f, n);
         }
         normalEye = normalize(mix(normalEye, normalize((view * vec4(0.0f, 1.0f, 0.0f, 0.0f)).xyz), puddle));
+        if (puddle > 0.0f && rainAmount > 0.0f && length(fPosEye) < 60.0f) {
+            vec2 slope = rippleSlope(worldPos.xz) * 0.35f * rainAmount * puddle * smoothstep(60.0f, 20.0f, length(fPosEye));
+            normalEye = normalize(normalEye - mat3(view) * vec3(slope.x, 0.0f, slope.y));
+        }
         matShininess = mix(shininess, 250.0f, max(wet, puddle));
         matSpecular = specularStrength * (1.0f + 2.0f * max(wet, puddle));
     }
@@ -57,14 +87,21 @@ void weatherColors(inout vec3 texColor, inout vec3 specColor)
     }
 }
 
+// what a surface reflects: the previous frame's picture where the ray finds something in it, the sky elsewhere
+vec3 reflectedColor(vec3 reflected, float skyLod)
+{
+    vec3 sky = skyColor(vec3(reflected.x, abs(reflected.y), reflected.z), skyLod);
+    vec4 ssr = screenSpaceReflection(worldPos, normalize(reflected));
+    return mix(sky, ssr.rgb, ssr.a);
+}
+
 vec3 wetReflection(vec3 lit)
 {
     if (wet > 0.0f) {
         float fresnel = 0.04f + 0.96f * pow(1.0f - max(dot(normalEye, viewDir), 0.0f), 5.0f);
         vec3 reflected = transpose(mat3(view)) * reflect(-viewDir, normalEye);
-        reflected.y = abs(reflected.y);
         float amount = clamp(fresnel, 0.0f, 1.0f) * (0.35f * wet + 0.5f * puddle) + 0.1f * puddle;
-        lit = mix(lit, 0.8f * skyColor(reflected, 1.0f), clamp(amount, 0.0f, 0.8f));
+        if (amount > 0.01f) lit = mix(lit, 0.8f * reflectedColor(reflected, 1.0f), clamp(amount, 0.0f, 0.8f));
     }
     return lit;
 }

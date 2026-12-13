@@ -56,7 +56,11 @@ extern bool shadowTreesDynamic;      // the trees sway: in the near cascade they
 extern bool passCameraOverride;      // the floodlights' shadows: distances measured from the floodlight
 extern glm::vec3 passCameraPosition;
 
+void forgetSentUniforms();
+extern GLuint minimapTexture;   // the world from above, north up (Tab)
+void renderMinimap();   // after F5 (Shader::reloadAll)
 extern bool reflectionsEnabled;
+extern bool ssrEnabled;   // screen-space reflections on wet ground and glass
 extern bool reflectionPass;
 const float WATER_LEVEL = -2.0f;
 const int REFLECTION_TEXTURE_UNIT = 9;

@@ -62,6 +62,7 @@ int main(int argc, const char* argv[]) {
     initUniforms();
     showLoading(0.92f, "rain, smoke, birds, shadows, sky");
     initRain();
+    initLeaves();
     initSmoke();
     initBirds();
     initShadowMap();
@@ -70,6 +71,7 @@ int main(int argc, const char* argv[]) {
     createSceneFramebuffers(myWindow.getWindowDimensions().width, myWindow.getWindowDimensions().height);
     showLoading(0.96f, "grass");
     initGrass();   // draws the grass map once: needs the models and the shaders
+    renderMinimap();
     initTraffic();
     initTour();
     initSound();
@@ -89,12 +91,14 @@ int main(int argc, const char* argv[]) {
         processMovement();
         updateTour();
         processObjectTransform();
-        updateAnimations();
-        updateDayCycle();
+        if (!photoMode) {   // photo mode stops the scene (the wind and the water still move)
+            updateAnimations();
+            updateDayCycle();
+            updateTraffic();
+            updateBirds();
+            updatePedestrians();
+        }
         updateWeather();
-        updateTraffic();
-        updateBirds();
-        updatePedestrians();
         updateSound();
         renderFrame();
         saveScreenshotIfRequested();

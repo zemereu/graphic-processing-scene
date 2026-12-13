@@ -2,14 +2,45 @@ uniform sampler2D reflectionTexture;
 uniform bool reflectionsEnabled;
 uniform vec2 screenSize;
 
-vec2 waveOffset = vec2(0.0f);
+uniform sampler2D groundMap;   // top-down heights of the world without the water (the grass map, green)
+uniform float worldHalfSize;
+uniform float waterLevel;
 
+vec2 waveOffset = vec2(0.0f);
+float waterDepth = 10.0f;
+
+// three layers of ripples moving in different directions; the finest only near the camera
 vec3 waveNormal(vec2 uv)
 {
     vec3 n1 = texture(normalTexture, uv + time * vec2(0.031f, 0.017f)).xyz * 2.0f - 1.0f;
     vec3 n2 = texture(normalTexture, uv * 1.73f + vec2(0.4f, 0.2f) - time * vec2(0.012f, -0.026f)).xyz * 2.0f - 1.0f;
-    waveOffset = (n1.xy + n2.xy) * 0.012f;
-    return normalize(vec3((n1.xy + n2.xy) * 1.6f, n1.z * n2.z));
+    vec3 n3 = texture(normalTexture, uv * 4.3f + vec2(0.7f, 0.1f) + time * vec2(-0.045f, 0.038f)).xyz * 2.0f - 1.0f;
+    float fine = 0.6f * (1.0f - smoothstep(20.0f, 120.0f, length(fPosEye)));
+    vec2 slope = n1.xy + n2.xy + fine * n3.xy;
+    waveOffset = slope * 0.012f;
+    return normalize(vec3(slope * 1.6f, n1.z * n2.z));
+}
+
+// the water's own color: clear and greenish where it is shallow, dark where it is deep
+vec3 waterBodyColor(vec3 texColor)
+{
+    float ground = texture(groundMap, worldPos.xz / (2.0f * worldHalfSize) + 0.5f).g;
+    waterDepth = waterLevel - ground;
+    if (waterDepth < -1.0f) waterDepth = 10.0f;   // under a bridge: the map holds the deck
+    waterDepth = max(waterDepth, 0.0f);
+    vec3 shallow = vec3(0.16f, 0.27f, 0.22f);
+    vec3 deep = vec3(0.012f, 0.045f, 0.055f);
+    vec3 body = mix(shallow, deep, 1.0f - exp(-waterDepth * 0.45f));
+    return mix(texColor, body, 0.75f);
+}
+
+// foam where the water meets the shore: broken by noise, drifting slowly, thicker the shallower it gets
+float shoreFoam()
+{
+    float edge = 1.0f - smoothstep(0.0f, 0.9f, waterDepth);
+    if (edge <= 0.0f) return 0.0f;
+    float n = 0.6f * valueNoise(worldPos.xz * 1.7f + time * vec2(0.21f, 0.13f)) + 0.4f * valueNoise(worldPos.xz * 5.3f - time * 0.3f);
+    return edge * smoothstep(1.0f - edge, 1.15f - edge, n) * 0.85f;
 }
 
 vec3 waterReflection(vec3 lit)
@@ -23,5 +54,5 @@ vec3 waterReflection(vec3 lit)
         skyReflection = texture(reflectionTexture, gl_FragCoord.xy / screenSize + waveOffset).rgb;
     }
     lit = mix(lit, skyReflection * 0.8f, clamp(fresnel, 0.0f, 0.6f));
-    return lit;
+    return mix(lit, (ambient + diffuse) * vec3(0.85f, 0.88f, 0.9f), shoreFoam());
 }

@@ -1,0 +1,7 @@
+newmtl LampPaint
+Ns 64
+Ka 1 1 1
+Kd 1 1 1
+Ks 0.8 0.8 0.8
+illum 2
+map_Kd lamp.jpg

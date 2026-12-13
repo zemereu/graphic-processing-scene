@@ -13,7 +13,9 @@
 #include "PostProcess.hpp"
 #include "Profiler.hpp"
 #include "Screenshot.hpp"
+#include "Controls.hpp"
 #include "imgui/imgui.h"
+#include <cstdint>
 #include "imgui/imgui_impl_glfw.h"
 #include "imgui/imgui_impl_opengl3.h"
 
@@ -109,12 +111,16 @@ static void uiScene() {
     ImGui::SeparatorText("Scene");
     ImGui::Checkbox("Traffic", &trafficEnabled);
     ImGui::SameLine();
+    ImGui::Checkbox("Traffic lights", &trafficLightsEnabled);
+    ImGui::SameLine();
     ImGui::Checkbox("People", &pedestriansEnabled);
     ImGui::SameLine();
     ImGui::Checkbox("Birds", &birdsEnabled);
     ImGui::SameLine();
     ImGui::Checkbox("Smoke", &smokeEnabled);
     ImGui::Checkbox("Grass", &grassEnabled);
+    ImGui::SameLine();
+    ImGui::Checkbox("Leaves", &leavesEnabled);
     ImGui::SameLine();
     ImGui::Checkbox("Flowers", &flowersEnabled);
     ImGui::SameLine();
@@ -137,13 +143,43 @@ static void uiEffects() {
     ImGui::Checkbox("Light beams", &lightBeamsEnabled);
     ImGui::Checkbox("Water reflections", &reflectionsEnabled);
     ImGui::SameLine();
-    ImGui::Checkbox("Auto exposure", &autoExposureEnabled);
+    ImGui::Checkbox("SSR", &ssrEnabled);
     ImGui::SameLine();
+    ImGui::Checkbox("Soft shadows", &softShadowsEnabled);
     ImGui::Checkbox("Clouds", &cloudShadowsEnabled);
     ImGui::SameLine();
     ImGui::Checkbox("Volumetric", &volumetricCloudsEnabled);
-    if (ImGui::Checkbox("Antialiasing (MSAA 4x)", &antialiasingEnabled)) {
+    ImGui::SameLine();
+    ImGui::Checkbox("Auto exposure", &autoExposureEnabled);
+    ImGui::Checkbox("Lens flare", &lensFlareEnabled);
+    ImGui::SameLine();
+    ImGui::Checkbox("Depth of field", &depthOfFieldEnabled);
+    if (depthOfFieldEnabled) {
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(90.0f);
+        ImGui::SliderFloat("Blur", &aperture, 0.1f, 8.0f, "%.1f", ImGuiSliderFlags_Logarithmic);
+    }
+    if (ImGui::Checkbox("MSAA 4x", &antialiasingEnabled)) {
         createSceneFramebuffers(sceneWidth, sceneHeight);
+    }
+    ImGui::SameLine();
+    ImGui::Checkbox("FXAA", &fxaaEnabled);
+    ImGui::SameLine();
+    ImGui::Checkbox("Sharpen", &sharpenEnabled);
+    if (sharpenEnabled) {
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(80.0f);
+        ImGui::SliderFloat("##sharpness", &sharpness, 0.0f, 1.0f, "%.2f");
+    }
+    ImGui::SetNextItemWidth(170.0f);
+    ImGui::Combo("Debug view (F3)", &debugView, DEBUG_VIEW_NAMES, DEBUG_VIEWS);
+    if (ImGui::Button("Photo mode (F4)")) togglePhotoMode();
+    ImGui::SameLine();
+    if (ImGui::Button("Reload shaders (F5)")) {
+        int failed = gps::Shader::reloadAll();
+        forgetSentUniforms();
+        invalidateShadowCache();
+        showNotice(failed ? std::to_string(failed) + " shader(s) failed to compile: kept the old ones" : std::string("Shaders reloaded"));
     }
 }
 
@@ -155,9 +191,11 @@ static void uiTours() {
         if (ImGui::Button("Stop tour")) stopTour();
     }
     else {
-        if (ImGui::Button("Start tour")) startTour(false);
+        static int chosenTour = TOUR_TOWN;
+        ImGui::SetNextItemWidth(170.0f);
+        ImGui::Combo("##tour", &chosenTour, TOUR_NAMES, TOUR_KINDS);
         ImGui::SameLine();
-        if (ImGui::Button("Landmarks")) startTour(true);
+        if (ImGui::Button("Start tour")) startTour(chosenTour);
     }
     ImGui::SameLine();
     if (ImGui::Button("Reset building")) resetTelefoane();
@@ -186,10 +224,16 @@ static void uiKeyMap() {
             keyRow("G", "Graphics: high / medium / low");
             keyRow("F11", "Full screen / window");
             keyRow("F2", "Screenshot (screenshots/)");
+            keyRow("F3", "Debug view (normals, depth, cascades...)");
+            keyRow("F4", "Photo mode (- / = blur)");
+            keyRow("F5", "Reload the shaders");
+            keyRow("Tab", "Map");
             keyRow("B", "Antialiasing on / off");
             keyRow("V", "Traffic on / off");
             keyRow("T", "Start / stop camera tour");
             keyRow("Y", "Start / stop landmarks tour");
+            keyRow("U", "Start / stop the flight north - south");
+            keyRow("I", "Start / stop the flight east - west");
             keyRow("H", "Hide / show this panel");
             keyRow("Esc", "Exit");
             ImGui::EndTable();
@@ -208,6 +252,47 @@ static void uiPerformance() {
     ImGui::Checkbox("Instancing", &instancingEnabled);
     ImGui::SameLine();
     ImGui::Checkbox("Small detail LOD", &smallDetailLodEnabled);
+}
+
+// the minimap (Tab): the world from above, north up; the camera as a red dot with its direction; a click
+// takes the camera there, at the same height above the ground
+static void uiMinimap() {
+    if (!minimapVisible || !minimapTexture || photoMode) return;
+    ImGuiIO& io = ImGui::GetIO();
+    float size = glm::min(io.DisplaySize.y * 0.6f, 520.0f);
+    float W = WORLD_HALF_SIZE;
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - size - 30.0f, 20.0f), ImGuiCond_Always);
+    ImGui::Begin("Map (Tab)", &minimapVisible, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
+                 ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse);
+    ImVec2 origin = ImGui::GetCursorScreenPos();
+    ImGui::Image((ImTextureID)(intptr_t)minimapTexture, ImVec2(size, size), ImVec2(0.0f, 1.0f), ImVec2(1.0f, 0.0f));
+    if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(0)) {
+        ImVec2 m = ImGui::GetMousePos();
+        float x = (m.x - origin.x) / size * 2.0f * W - W;
+        float z = (m.y - origin.y) / size * 2.0f * W - W;
+        glm::vec3 camera = cameraPosition();
+        float above = glm::max(camera.y - groundHeight(camera.x, camera.z), 2.0f);
+        if (tourActive) stopTour();
+        myCamera.setPosition(glm::vec3(x, groundHeight(x, z) + above, z));
+        uploadView();
+    }
+    glm::vec3 camera = cameraPosition();
+    glm::vec3 front = myCamera.getFrontDirection();
+    ImVec2 dot(origin.x + (camera.x + W) / (2.0f * W) * size, origin.y + (camera.z + W) / (2.0f * W) * size);
+    glm::vec2 look = glm::length(glm::vec2(front.x, front.z)) > 1e-3f ? glm::normalize(glm::vec2(front.x, front.z)) : glm::vec2(0.0f, -1.0f);
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->AddLine(dot, ImVec2(dot.x + look.x * 16.0f, dot.y + look.y * 16.0f), IM_COL32(255, 255, 255, 255), 2.0f);
+    draw->AddCircleFilled(dot, 5.0f, IM_COL32(230, 40, 30, 255));
+    ImGui::TextUnformatted("Click to go there (M frees the mouse)");
+    ImGui::End();
+}
+
+static std::string noticeText;
+static double noticeTime = -100.0;
+
+void showNotice(const std::string& text) {
+    noticeText = text;
+    noticeTime = glfwGetTime();
 }
 
 // GPU time per pass, measured only while this section is open
@@ -279,12 +364,18 @@ void renderUI() {
         ImGui::End();
         if (showShadowMap && shadowsEnabled) uiShadowCascades();
     }
-    if (glfwGetTime() - lastScreenshotTime < 2.5) {   // a short note that the screenshot was saved
+    uiMinimap();
+    if (lastScreenshotTime > noticeTime) showNotice("Saved " + lastScreenshot);
+    if (photoMode && glfwGetTime() - noticeTime > 2.5) {
+        noticeText = "Photo mode: F2 screenshot, - / = blur, F4 back";
+        noticeTime = glfwGetTime() - 2.4;   // stays: renewed every frame, fades never
+    }
+    if (glfwGetTime() - noticeTime < 2.5) {   // a short note at the bottom
         ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y - 20.0f), ImGuiCond_Always, ImVec2(0.5f, 1.0f));
         ImGui::SetNextWindowBgAlpha(0.7f);
-        ImGui::Begin("screenshot", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+        ImGui::Begin("notice", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
             ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing);
-        ImGui::Text("Saved %s", lastScreenshot.c_str());
+        ImGui::TextUnformatted(noticeText.c_str());
         ImGui::End();
     }
 

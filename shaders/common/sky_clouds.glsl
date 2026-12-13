@@ -14,12 +14,13 @@ const float CLOUD_EXTINCTION = 0.012f;  // per meter at density 1: light gets th
 vec3 cloudSunColor(vec3 toSun, float daylight)
 {
     vec3 tint = mix(vec3(1.0f, 0.58f, 0.38f), vec3(1.0f, 0.97f, 0.92f), smoothstep(0.0f, 0.35f, toSun.y));
-    return tint * 1.6f * daylight;
+    return tint * 1.6f * daylight * (1.0f - 0.6f * cloudOvercast);   // rain clouds: grey
 }
 
 vec3 cloudAmbient(float daylight)
 {
-    return mix(vec3(0.018f, 0.022f, 0.032f), vec3(0.45f, 0.52f, 0.62f), daylight);
+    vec3 day = mix(vec3(0.45f, 0.52f, 0.62f), vec3(0.42f, 0.44f, 0.47f), cloudOvercast);
+    return mix(vec3(0.018f, 0.022f, 0.032f), day, daylight);
 }
 
 // flat clouds (Low and Medium, and the water reflection): the cloud layer seen as a single sheet
@@ -59,7 +60,8 @@ float cloudNoise3(vec3 p)
 float cloudVolume(vec3 p, bool detail)
 {
     float coverage = cloudNoiseAt(p.xz);
-    float amount = clamp((coverage - 0.45f) / 0.25f, 0.0f, 1.0f);
+    float threshold = mix(0.45f, 0.1f, cloudOvercast);   // overcast: clouds everywhere
+    float amount = clamp((coverage - threshold) / 0.25f, 0.0f, 1.0f);
     if (amount <= 0.0f) return 0.0f;
     float h = (p.y - CLOUD_BOTTOM) / (CLOUD_TOP - CLOUD_BOTTOM);
     float top = 0.25f + 0.75f * amount;   // thicker cover, taller cloud
