@@ -7,6 +7,7 @@
 #include "Weather.hpp"
 #include "Grass.hpp"
 #include "Smoke.hpp"
+#include "Fireworks.hpp"
 #include "Birds.hpp"
 #include "Sound.hpp"
 #include "Controls.hpp"
@@ -64,6 +65,7 @@ int main(int argc, const char* argv[]) {
     initRain();
     initLeaves();
     initSmoke();
+    initFireworks();
     initBirds();
     initShadowMap();
     initSkybox();
@@ -97,6 +99,7 @@ int main(int argc, const char* argv[]) {
             updateTraffic();
             updateBirds();
             updatePedestrians();
+            updateFireworks();
         }
         updateWeather();
         updateSound();

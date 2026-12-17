@@ -61,6 +61,7 @@ extern GLuint minimapTexture;   // the world from above, north up (Tab)
 void renderMinimap();   // after F5 (Shader::reloadAll)
 extern bool reflectionsEnabled;
 extern bool ssrEnabled;   // screen-space reflections on wet ground and glass
+extern bool parallaxEnabled;   // parallax occlusion mapping on the pavers and cobblestones
 extern bool reflectionPass;
 const float WATER_LEVEL = -2.0f;
 const int REFLECTION_TEXTURE_UNIT = 9;

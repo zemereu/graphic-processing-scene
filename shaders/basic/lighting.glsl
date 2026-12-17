@@ -15,6 +15,12 @@ const vec3 TAILLIGHT_COLOR = vec3(1.4f, 0.06f, 0.04f);
 const float HEADLIGHT_CUTOFF = 0.93f;         // cos of the inner cone (~22 degrees)
 const float HEADLIGHT_OUTER_CUTOFF = 0.80f;   // cos of the outer cone (~37 degrees)
 
+// the fireworks: each burst lights the town for a moment (Fireworks.cpp)
+#define MAX_FIREWORK_LIGHTS 4
+uniform int numFireworkLights;
+uniform vec3 fireworkLightPos[MAX_FIREWORK_LIGHTS];
+uniform vec3 fireworkLightColor[MAX_FIREWORK_LIGHTS];
+
 #define MAX_SPOT_LIGHTS 4
 uniform int numSpotLights;
 uniform vec3 spotLightPos[MAX_SPOT_LIGHTS];
@@ -76,6 +82,12 @@ void addLights()
         float dist = length(toLight);
         float att = 1.0f / (constantAtt + linearAtt * dist + quadraticAtt * dist * dist);
         addLight(toLight / dist, pointLightColor, att, 0.0f, 1.0f);
+    }
+
+    for (int i = 0; i < numFireworkLights; i++) {
+        vec3 toLight = (view * vec4(fireworkLightPos[i], 1.0f)).xyz - fPosEye;
+        float dist = length(toLight);
+        addLight(toLight / dist, fireworkLightColor[i], 1.0f / (1.0f + dist * dist), 0.0f, 0.3f);
     }
 
     for (int i = 0; i < numCarLights; i++) {

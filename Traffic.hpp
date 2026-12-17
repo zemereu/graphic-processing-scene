@@ -66,7 +66,17 @@ struct Walk {
     std::vector<glm::vec3> points;
     std::vector<float> distance;
     float length = 0.0f;
+    int crosswalk[2] = { -1, -1 };   // at the start and at the end: a crossing to the sidewalk across the road
 };
+// at the junctions with traffic lights the sidewalks on the two sides of a road are joined: people wait at
+// the curb until the cars on that road have red, then cross
+struct Crosswalk {
+    int toWalk;
+    int toEnd;       // 0 = the start of that walk, 1 = its end
+    int junction;
+    int phase;       // the road's axis: its cars must have red (0 = east-west, 1 = north-south)
+};
+extern std::vector<Crosswalk> crosswalks;
 struct Pedestrian {
     int walk;
     float s;
@@ -78,6 +88,10 @@ struct Pedestrian {
     float scale;
     int kind;
     glm::vec3 coat, trousers;
+    int crossing = -1;   // the crosswalk being waited at or crossed
+    bool waiting = false;
+    float crossT = 0.0f;   // 0..1 across
+    glm::vec3 crossFrom, crossTo;
 };
 struct PedestrianPose {
     glm::mat4 body, thighs[2], shins[2], arms[2];
@@ -93,6 +107,7 @@ const int PEDESTRIANS = 150;
 const float PEDESTRIAN_DISTANCE = 220.0f;   // meters: not drawn further away (tiny)
 
 void loadWalks(const char* path);
+void findCrosswalks();   // after the traffic lights
 void initPedestrians();
 void updatePedestrians();
 PedestrianPose pedestrianPose(const Pedestrian& p);

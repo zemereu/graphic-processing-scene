@@ -9,6 +9,7 @@
 #include "Renderer.hpp"
 #include "Weather.hpp"
 #include "PostProcess.hpp"
+#include "imgui/imgui.h"
 
 float cameraSpeed = 30.0f;
 float cameraSprintFactor = 4.0f;
@@ -59,9 +60,11 @@ void togglePhotoMode() {
 }
 
 void keyboardCallback(GLFWwindow* window, int key, int scancode, int action, int mode) {
-    if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS) { glfwSetWindowShouldClose(window, GL_TRUE); }
+    if (key == GLFW_KEY_Q && action == GLFW_PRESS && !ImGui::GetIO().WantTextInput) { glfwSetWindowShouldClose(window, GL_TRUE); return; }
     if (!sceneReady) return;
+    if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS) { toggleMenu(); return; }
     if (key == GLFW_KEY_F11 && action == GLFW_PRESS) { myWindow.toggleFullscreen(); return; }
+    if (menuOpen) return;   // the menu has the mouse and the keys
     if (key == GLFW_KEY_F2 && action == GLFW_PRESS) { screenshotRequested = true; return; }   // not F12: Windows keeps it for the debugger
     if (key == GLFW_KEY_F3 && action == GLFW_PRESS) {
         debugView = (debugView + 1) % DEBUG_VIEWS;
@@ -161,7 +164,7 @@ void setWindowCallbacks() {
 }
 
 void processMovement() {
-    if (tourActive) return;
+    if (tourActive || menuOpen) return;
 
     updateColliders();   // the building and the restaurant may have moved since the last frame
 
@@ -191,15 +194,16 @@ void processMovement() {
     }
 }
 
-// arrows: move, Q/E: rotate, Z/X: scale, R: reset (Palatul Telefoanelor)
+// arrows: move, comma / period: rotate, Z/X: scale, R: reset (Palatul Telefoanelor)
 void processObjectTransform() {
+    if (menuOpen) return;
     if (pressedKeys[GLFW_KEY_UP])    telefoanePos.z -= OBJECT_MOVE_SPEED * deltaTime;
     if (pressedKeys[GLFW_KEY_DOWN])  telefoanePos.z += OBJECT_MOVE_SPEED * deltaTime;
     if (pressedKeys[GLFW_KEY_LEFT])  telefoanePos.x -= OBJECT_MOVE_SPEED * deltaTime;
     if (pressedKeys[GLFW_KEY_RIGHT]) telefoanePos.x += OBJECT_MOVE_SPEED * deltaTime;
 
-    if (pressedKeys[GLFW_KEY_Q]) telefoaneAngle += OBJECT_ROTATE_SPEED * deltaTime;
-    if (pressedKeys[GLFW_KEY_E]) telefoaneAngle -= OBJECT_ROTATE_SPEED * deltaTime;
+    if (pressedKeys[GLFW_KEY_COMMA]) telefoaneAngle += OBJECT_ROTATE_SPEED * deltaTime;
+    if (pressedKeys[GLFW_KEY_PERIOD]) telefoaneAngle -= OBJECT_ROTATE_SPEED * deltaTime;
 
     if (pressedKeys[GLFW_KEY_X]) telefoaneScale *= 1.0f + OBJECT_SCALE_SPEED * deltaTime;
     if (pressedKeys[GLFW_KEY_Z]) telefoaneScale /= 1.0f + OBJECT_SCALE_SPEED * deltaTime;

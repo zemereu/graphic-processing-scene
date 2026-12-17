@@ -22,6 +22,16 @@ GLuint godRaysFBO = 0, godRaysTexture = 0;
 GLuint ssaoFBO[2] = { 0, 0 }, ssaoTexture[2] = { 0, 0 };
 std::vector<glm::vec3> ssaoKernel;
 
+// temporal antialiasing and motion blur: full resolution, in HDR, before the tone mapping
+bool taaEnabled = true, motionBlurEnabled = true;
+gps::Shader taaShader, motionBlurShader;
+static GLuint taaFBO[2] = { 0, 0 }, taaTexture[2] = { 0, 0 }, blurFBO = 0, blurTexture = 0;
+static int taaCurrent = 0;
+static bool taaHistoryValid = false, previousValid = false;
+static glm::mat4 previousViewProj(1.0f);
+static int jitterIndex = 0;
+static GLuint sceneColorTexture = 0;   // what the tone mapping shows: the resolved scene, after TAA and blur
+
 void initPostProcess() {
     bloomShader.loadShader("shaders/screen.vert", "shaders/bloom.frag");
     godRaysShader.loadShader("shaders/screen.vert", "shaders/godrays.frag");
@@ -42,6 +52,8 @@ void initPostProcess() {
     }
     ssaoShader.useShaderProgram();
     ssaoShader.setVec3s("kernel", SSAO_SAMPLES, &ssaoKernel[0]);
+    taaShader.loadShader("shaders/screen.vert", "shaders/taa.frag");
+    motionBlurShader.loadShader("shaders/screen.vert", "shaders/motionblur.frag");
 }
 
 static void createFinishBuffers(int width, int height);
@@ -55,6 +67,9 @@ void createPostProcessBuffers(int width, int height) {
     }
     createTarget(godRaysFBO, godRaysTexture, w, h, GL_RGBA16F);
     for (int i = 0; i < 2; i++) createTarget(volumetricFBO[i], volumetricTexture[i], w, h, GL_RGBA16F);
+    for (int i = 0; i < 2; i++) createTarget(taaFBO[i], taaTexture[i], width, height, GL_RGBA16F);
+    createTarget(blurFBO, blurTexture, width, height, GL_RGBA16F);
+    taaHistoryValid = false;
     createFinishBuffers(width, height);
     createTarget(luminanceFBO, luminanceTexture, w, h, GL_R16F);
     glBindTexture(GL_TEXTURE_2D, luminanceTexture);
@@ -94,6 +109,8 @@ void deletePostProcessBuffers() {
     }
     deleteTarget(godRaysFBO, godRaysTexture);
     for (int i = 0; i < 2; i++) deleteTarget(volumetricFBO[i], volumetricTexture[i]);
+    for (int i = 0; i < 2; i++) deleteTarget(taaFBO[i], taaTexture[i]);
+    deleteTarget(blurFBO, blurTexture);
     deleteTarget(luminanceFBO, luminanceTexture);
 }
 
@@ -262,6 +279,77 @@ void renderExposure() {
 
 float godRaysIntensity = 0.0f;
 
+static float halton(int index, int base) {
+    float f = 1.0f, r = 0.0f;
+    for (int i = index; i > 0; i /= base) {
+        f /= base;
+        r += f * (i % base);
+    }
+    return r;
+}
+
+bool postProcessActive();
+
+bool taaActive() {
+    return taaEnabled && postProcessActive() && debugView == 0;
+}
+
+// this frame's offset of the projection, in pixels (-0.5..0.5): 8 points of the Halton (2, 3) sequence
+glm::vec2 taaJitter() {
+    if (!taaActive()) return glm::vec2(0.0f);
+    jitterIndex = (jitterIndex + 1) % 8;
+    return glm::vec2(halton(jitterIndex + 1, 2) - 0.5f, halton(jitterIndex + 1, 3) - 0.5f);
+}
+
+// TAA, then the motion blur, each from one full-size HDR picture into the next
+static void renderTemporal(bool active) {
+    sceneColorTexture = resolveTexture;
+    glm::mat4 viewProj = projection * view;   // without the jitter: renderFrame took it off after the scene
+    glm::mat4 invViewProj = glm::inverse(viewProj);
+    if (!previousValid) previousViewProj = viewProj;
+    glViewport(0, 0, sceneWidth, sceneHeight);
+    glm::vec2 texel(1.0f / sceneWidth, 1.0f / sceneHeight);
+    if (active && taaActive()) {
+        gpuMark(PASS_TAA);
+        int next = 1 - taaCurrent;
+        taaShader.useShaderProgram();
+        taaShader.setInt("currentTexture", 0);
+        taaShader.setInt("historyTexture", 1);
+        taaShader.setInt("depthTexture", 2);
+        taaShader.setMat4("invViewProj", invViewProj);
+        taaShader.setMat4("prevViewProj", previousViewProj);
+        taaShader.setVec2("texelSize", texel);
+        taaShader.setInt("historyValid", taaHistoryValid);
+        bindTexture(0, resolveTexture);
+        bindTexture(1, taaTexture[taaCurrent]);
+        bindTexture(2, resolveDepthTexture);
+        glBindFramebuffer(GL_FRAMEBUFFER, taaFBO[next]);
+        drawFullscreen();
+        taaCurrent = next;
+        taaHistoryValid = true;
+        sceneColorTexture = taaTexture[next];
+    } else {
+        taaHistoryValid = false;
+    }
+    if (active && motionBlurEnabled && debugView == 0 && previousValid) {
+        gpuMark(PASS_MOTION_BLUR);
+        motionBlurShader.useShaderProgram();
+        motionBlurShader.setInt("image", 0);
+        motionBlurShader.setInt("depthTexture", 1);
+        motionBlurShader.setMat4("invViewProj", invViewProj);
+        motionBlurShader.setMat4("prevViewProj", previousViewProj);
+        motionBlurShader.setFloat("shutterScale", MOTION_BLUR_SHUTTER / glm::max(deltaTime, 1e-3f));
+        motionBlurShader.setVec2("texelSize", texel);
+        bindTexture(0, sceneColorTexture);
+        bindTexture(1, resolveDepthTexture);
+        glBindFramebuffer(GL_FRAMEBUFFER, blurFBO);
+        drawFullscreen();
+        sceneColorTexture = blurTexture;
+    }
+    previousViewProj = viewProj;
+    previousValid = true;
+}
+
 bool postProcessActive() {
     return viewMode == VIEW_SOLID;
 }
@@ -281,6 +369,7 @@ void renderPostProcess() {
     if (lightBeamsDrawn) { gpuMark(PASS_LIGHT_BEAMS); renderLightBeams(); }
     if (active && bloomEnabled) { gpuMark(PASS_BLOOM); renderBloom(); }
     if (active && autoExposureEnabled) { gpuMark(PASS_EXPOSURE); renderExposure(); }
+    renderTemporal(active);
 
     glActiveTexture(GL_TEXTURE0);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -346,7 +435,7 @@ void renderScreenQuad() {
     screenShader.setInt("bloomTexture", 1);
     screenShader.setInt("godRaysTexture", 2);
     screenShader.setInt("ssaoTexture", 3);
-    bindTexture(0, resolveTexture);
+    bindTexture(0, sceneColorTexture ? sceneColorTexture : resolveTexture);
     bindTexture(1, bloomTexture[0]);
     bindTexture(2, godRaysTexture);
     bindTexture(3, ssaoTexture[1]);

@@ -37,6 +37,7 @@ vec3 normalEye;
 vec3 viewDir;
 
 #include "basic/surface.glsl"
+#include "basic/parallax.glsl"
 #include "basic/lighting.glsl"
 #include "basic/ssr.glsl"
 #include "basic/weather.glsl"
@@ -70,7 +71,8 @@ void main()
     if (windowLights && !windowGroupOn(floor(fTexCoords.x / 128.0f))) {
         discard;
     }
-    vec4 texSample = texture(diffuseTexture, fTexCoords);
+    vec2 uv = parallaxUV(fTexCoords);
+    vec4 texSample = texture(diffuseTexture, uv);
     float mipLevel = max(textureQueryLod(diffuseTexture, fTexCoords).x, 0.0f);
     if (texSample.a * (1.0f + 0.25f * mipLevel) < 0.5f) {
         discard;
@@ -78,7 +80,6 @@ void main()
     if (paint) texSample.rgb *= instanced ? fInstancePaint : paintColor;
     viewDir = normalize(-fPosEye);
 
-    vec2 uv = fTexCoords;
     if (!flatShading) {
         vec3 mapNormal;
         if (surfaceMode == 2) {
@@ -87,7 +88,7 @@ void main()
             mapNormal = texture(normalTexture, uv).xyz * 2.0f - 1.0f;
             mapNormal.xy *= 1.0f - 0.7f * smoothstep(60.0f, 400.0f, length(fPosEye));
         }
-        normalEye = perturbNormal(normalEye, fPosEye, uv, normalize(mapNormal));
+        normalEye = perturbNormal(normalEye, fPosEye, fTexCoords, normalize(mapNormal));
     }
 
     weatherSurface();
@@ -107,7 +108,7 @@ void main()
         texColor = mix(texColor, macro, w);
     }
     if (interior) texColor = interiorColor(fTexCoords, texColor);
-    vec3 specColor = texture(specularTexture, fTexCoords).rgb;
+    vec3 specColor = texture(specularTexture, uv).rgb;
     weatherColors(texColor, specColor);
     vec3 lit = (ambient + diffuse) * texColor;
     lit = wetReflection(lit);

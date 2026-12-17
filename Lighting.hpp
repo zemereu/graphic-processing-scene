@@ -8,7 +8,9 @@ extern glm::vec3 lightColor;
 
 extern float timeOfDay;
 extern bool dayCycleRunning;
-extern float dayCycleSpeed;
+extern float dayCycleSpeed;   // hours of the scene per second
+const float DEFAULT_DAY_CYCLE_SPEED = 0.1f;   // a day in 4 minutes
+float timeLapseFactor();   // how much faster than the normal cycle: the clouds drift that much faster
 const float DAY_TIME = 16.0f;
 const float NIGHT_TIME = 22.0f;
 const float LATITUDE = 45.0f;   // degrees: how high the sun gets at noon (90 - latitude)

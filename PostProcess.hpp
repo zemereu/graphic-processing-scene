@@ -30,6 +30,14 @@ extern int debugView;
 const int DEBUG_VIEWS = 9;
 extern const char* DEBUG_VIEW_NAMES[DEBUG_VIEWS];
 
+// temporal antialiasing (the projection moves by a fraction of a pixel each frame, the frames are blended)
+// and camera motion blur (a shutter of MOTION_BLUR_SHUTTER seconds)
+extern bool taaEnabled, motionBlurEnabled;
+extern gps::Shader taaShader, motionBlurShader;
+const float MOTION_BLUR_SHUTTER = 1.0f / 120.0f;
+bool taaActive();
+glm::vec2 taaJitter();
+
 void initPostProcess();
 void createPostProcessBuffers(int width, int height);
 void deletePostProcessBuffers();

@@ -143,7 +143,7 @@ void updateWeather() {
     myBasicShader.setFloat("wetness", wetness);
     myBasicShader.setFloat("snowCover", snowCover);
     myBasicShader.setFloat("rainAmount", rainEnabled ? precipitation : 0.0f);
-    cloudOffset += windVelocity() * CLOUD_DRIFT * deltaTime;
+    cloudOffset += windVelocity() * CLOUD_DRIFT * deltaTime * timeLapseFactor();
     myBasicShader.setVec2("cloudOffset", cloudOffset);
     myBasicShader.setFloat("cloudCover", cloudCover());
     myBasicShader.setFloat("cloudOvercast", overcast);

@@ -10,7 +10,11 @@ glm::vec3 lightColor;
 
 float timeOfDay = DAY_TIME;
 bool dayCycleRunning = false;
-float dayCycleSpeed = 0.1f;
+float dayCycleSpeed = DEFAULT_DAY_CYCLE_SPEED;
+
+float timeLapseFactor() {
+    return dayCycleRunning ? glm::clamp(dayCycleSpeed / DEFAULT_DAY_CYCLE_SPEED, 1.0f, 12.0f) : 1.0f;
+}
 float dayFactor = 1.0f;
 float daySkyAngle = 0.0f, nightSkyAngle = 0.0f;
 bool windowsLit = false, nightMode = false, floodlightsOn = false;

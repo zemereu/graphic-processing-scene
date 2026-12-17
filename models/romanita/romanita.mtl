@@ -70,6 +70,7 @@ illum 2
 map_Kd p_hex_diff.jpg
 map_Ks p_hex_spec.jpg
 map_bump p_hex_nrm.jpg
+disp p_hex_height.jpg
 
 newmtl PaintWhite
 Ns 16

@@ -94,6 +94,7 @@ static void initTrafficSignals();
 
 void initTraffic() {
     initTrafficSignals();
+    findCrosswalks();
     cars.clear();
     for (TrafficLane& lane : trafficLanes) lane.occupants = 0;
     std::vector<int> roads;
@@ -201,6 +202,15 @@ SignalState signalState(const TrafficSignal& signal) {
     if (t < SIGNAL_GREEN_TIME) return SIGNAL_GREEN;
     if (t < SIGNAL_GREEN_TIME + SIGNAL_AMBER_TIME) return SIGNAL_AMBER;
     return SIGNAL_RED;
+}
+
+// seconds until the cars of this axis get green again; 0 while they have green or amber
+static float redLeft(int junction, int phase) {
+    float half = SIGNAL_GREEN_TIME + SIGNAL_AMBER_TIME + SIGNAL_ALL_RED_TIME;
+    float t = fmod(trafficClock + junctionOffset[junction], 2.0f * half) - (phase == 1 ? half : 0.0f);
+    if (t < 0.0f) t += 2.0f * half;
+    if (t < SIGNAL_GREEN_TIME + SIGNAL_AMBER_TIME) return 0.0f;
+    return 2.0f * half - t;
 }
 
 bool junctionFree(int lane) {
@@ -373,11 +383,103 @@ void initPedestrians() {
     }
 }
 
+std::vector<Crosswalk> crosswalks;
+const float CROSSWALK_CHANCE = 0.7f;   // at the end of a sidewalk with a crossing: cross, or turn back
+
+// the end of a walk and the direction from the walk to it (towards the junction)
+static void walkEnd(const Walk& w, int end, glm::vec3& point, glm::vec3& out) {
+    size_t n = w.points.size();
+    point = end ? w.points[n - 1] : w.points[0];
+    out = end ? w.points[n - 1] - w.points[n - 2] : w.points[0] - w.points[1];
+    out.y = 0.0f;
+    out = glm::normalize(out);
+}
+
+// the sidewalks end before each junction; at the junctions with lights, the end of each one is joined to the
+// end of the sidewalk across the same road: about opposite, both leading to the junction
+void findCrosswalks() {
+    crosswalks.clear();
+    for (Walk& w : walks) w.crosswalk[0] = w.crosswalk[1] = -1;
+    std::map<int, std::pair<glm::vec3, int>> centers;   // junction -> the mean of its approach ends
+    for (const TrafficSignal& signal : trafficSignals) {
+        auto& c = centers[signal.junction];
+        c.first += trafficLanes[signal.lane].points.back();
+        c.second++;
+    }
+    for (int a = 0; a < (int)walks.size(); a++) {
+        for (int ea = 0; ea < 2; ea++) {
+            if (walks[a].crosswalk[ea] >= 0) continue;
+            glm::vec3 p, out;
+            walkEnd(walks[a], ea, p, out);
+            int junction = -1;
+            glm::vec3 center;
+            for (auto& c : centers) {
+                glm::vec3 m = c.second.first / (float)c.second.second;
+                if (glm::distance(glm::vec2(p.x, p.z), glm::vec2(m.x, m.z)) < 30.0f) { junction = c.first; center = m; }
+            }
+            if (junction < 0) continue;
+            float best = 1e9f;
+            int bestWalk = -1, bestEnd = 0;
+            for (int b = 0; b < (int)walks.size(); b++) {
+                for (int eb = 0; eb < 2; eb++) {
+                    if (b == a || walks[b].crosswalk[eb] >= 0) continue;
+                    glm::vec3 q, out2;
+                    walkEnd(walks[b], eb, q, out2);
+                    glm::vec3 across = q - p;
+                    across.y = 0.0f;
+                    float length = glm::length(across);
+                    if (length < 5.0f || length > 24.0f) continue;
+                    if (fabs(glm::dot(across / length, out)) > 0.35f || glm::dot(out, out2) < 0.8f) continue;
+                    if (fabs(glm::distance(p, center) - glm::distance(q, center)) > 6.0f) continue;
+                    if (length < best) { best = length; bestWalk = b; bestEnd = eb; }
+                }
+            }
+            if (bestWalk < 0) continue;
+            int phase = fabs(out.x) > fabs(out.z) ? 0 : 1;   // the road runs along the sidewalks
+            walks[a].crosswalk[ea] = (int)crosswalks.size();
+            crosswalks.push_back({ bestWalk, bestEnd, junction, phase });
+            walks[bestWalk].crosswalk[bestEnd] = (int)crosswalks.size();
+            crosswalks.push_back({ a, ea, junction, phase });
+        }
+    }
+}
+
+// where a person is on a walk: the middle of the sidewalk, moved to one side
+static glm::vec3 walkPosition(const Walk& w, float s, float dir, float sideOffset, glm::vec3* forwardOut = nullptr) {
+    int i = (int)(std::upper_bound(w.distance.begin(), w.distance.end(), s) - w.distance.begin()) - 1;
+    i = glm::clamp(i, 0, (int)w.points.size() - 2);
+    float t = glm::clamp((s - w.distance[i]) / glm::max(w.distance[i + 1] - w.distance[i], 1e-4f), 0.0f, 1.0f);
+    glm::vec3 along = w.points[i + 1] - w.points[i];
+    along.y = 0.0f;
+    glm::vec3 forward = glm::normalize(along) * dir;
+    glm::vec3 side = glm::normalize(glm::cross(forward, glm::vec3(0.0f, 1.0f, 0.0f)));
+    if (forwardOut) *forwardOut = forward;
+    return glm::mix(w.points[i], w.points[i + 1], t) + side * sideOffset;
+}
+
 void updatePedestrians() {
     if (!pedestriansEnabled) return;
     float dt = glm::min(deltaTime, 0.1f);
     std::uniform_real_distribution<float> unit(0.0f, 1.0f);
     for (Pedestrian& p : pedestrians) {
+        if (p.crossing >= 0) {
+            const Crosswalk& c = crosswalks[p.crossing];
+            float length = glm::max(glm::distance(p.crossFrom, p.crossTo), 1.0f);
+            if (p.waiting) {   // at the curb: go when the cars of this road have red for long enough to cross
+                bool go = !trafficEnabled || !trafficLightsEnabled || redLeft(c.junction, c.phase) > length / p.speed + 1.0f;
+                if (!go) continue;
+                p.waiting = false;
+            }
+            p.crossT += p.speed * dt / length;
+            p.phase = fmod(p.phase + p.speed * dt / STRIDE * glm::two_pi<float>(), glm::two_pi<float>());
+            if (p.crossT >= 1.0f) {   // across: on along the other sidewalk, away from the junction
+                p.walk = c.toWalk;
+                p.s = c.toEnd ? walks[c.toWalk].length : 0.0f;
+                p.dir = c.toEnd ? -1.0f : 1.0f;
+                p.crossing = -1;
+            }
+            continue;
+        }
         if (p.pause > 0.0f) {
             p.pause -= dt;
             continue;
@@ -386,7 +488,20 @@ void updatePedestrians() {
         p.s += p.dir * p.speed * dt;
         p.phase = fmod(p.phase + p.speed * dt / STRIDE * glm::two_pi<float>(), glm::two_pi<float>());
         if (p.s > w.length || p.s < 0.0f) {
+            int end = p.s > w.length ? 1 : 0;
             p.s = glm::clamp(p.s, 0.0f, w.length);
+            int crosswalk = w.crosswalk[end];
+            if (crosswalk >= 0 && trafficLightsEnabled && unit(pedestrianRng) < CROSSWALK_CHANCE) {
+                const Crosswalk& c = crosswalks[crosswalk];
+                const Walk& to = walks[c.toWalk];
+                p.crossing = crosswalk;
+                p.waiting = true;
+                p.crossT = 0.0f;
+                p.crossFrom = walkPosition(w, p.s, p.dir, p.side);
+                float toDir = c.toEnd ? -1.0f : 1.0f;
+                p.crossTo = walkPosition(to, c.toEnd ? to.length : 0.0f, toDir, p.side);
+                continue;
+            }
             p.dir = -p.dir;
             p.pause = 0.5f + 3.5f * unit(pedestrianRng);
         }
@@ -394,17 +509,18 @@ void updatePedestrians() {
 }
 
 PedestrianPose pedestrianPose(const Pedestrian& p) {
-    const Walk& w = walks[p.walk];
-    int i = (int)(std::upper_bound(w.distance.begin(), w.distance.end(), p.s) - w.distance.begin()) - 1;
-    i = glm::clamp(i, 0, (int)w.points.size() - 2);
-    float t = glm::clamp((p.s - w.distance[i]) / glm::max(w.distance[i + 1] - w.distance[i], 1e-4f), 0.0f, 1.0f);
-    glm::vec3 position = glm::mix(w.points[i], w.points[i + 1], t);
-    glm::vec3 along = w.points[i + 1] - w.points[i];
-    along.y = 0.0f;
-    glm::vec3 forward = glm::normalize(along) * p.dir;
-    glm::vec3 side = glm::normalize(glm::cross(forward, glm::vec3(0.0f, 1.0f, 0.0f)));
-    position += side * p.side;
+    glm::vec3 position, forward;
     float moving = p.pause > 0.0f ? 0.0f : 1.0f;
+    if (p.crossing >= 0) {   // waiting at the curb or crossing: on the line between the two sidewalks
+        forward = p.crossTo - p.crossFrom;
+        forward.y = 0.0f;
+        forward = glm::normalize(forward);
+        position = glm::mix(p.crossFrom, p.crossTo, p.crossT);
+        moving = p.waiting ? 0.0f : 1.0f;
+    } else {
+        position = walkPosition(walks[p.walk], p.s, p.dir, p.side, &forward);
+    }
+    glm::vec3 side = glm::normalize(glm::cross(forward, glm::vec3(0.0f, 1.0f, 0.0f)));
     float swing = glm::radians(22.0f) * sin(p.phase) * moving;
     position.y += 0.02f * fabs(cos(p.phase)) * moving;
     glm::mat4 m(1.0f);

@@ -24,13 +24,14 @@ namespace gps {
 			glBindTexture(GL_TEXTURE_2D, this->textures[i].id);
 		}
 
-		struct Flags { int glass = -1, grass = -1, paint = -1, ground = -1, interior = -1; };
+		struct Flags { int glass = -1, grass = -1, paint = -1, ground = -1, interior = -1, parallax = -1; };
 		static std::unordered_map<GLuint, Flags> sent;
 		Flags& last = sent[program];
 		if (last.glass != (int)glass) { glUniform1i(Shader::location(program, "glass"), glass); last.glass = glass; }
 		if (last.grass != (int)grass) { glUniform1i(Shader::location(program, "grass"), grass); last.grass = grass; }
 		if (last.paint != (int)paint) { glUniform1i(Shader::location(program, "paint"), paint); last.paint = paint; }
 		if (last.interior != (int)interior) { glUniform1i(Shader::location(program, "interior"), interior); last.interior = interior; }
+		if (last.parallax != (int)parallax) { glUniform1i(Shader::location(program, "parallax"), parallax); last.parallax = parallax; }
 		if (last.ground != (int)ground) { glUniform1i(Shader::location(program, "groundUse"), ground); last.ground = ground; }
 		drawCalls++;
 		glBindVertexArray(this->buffers.VAO);

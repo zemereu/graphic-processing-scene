@@ -61,6 +61,7 @@ illum 2
 map_Kd p_brick_diff.jpg
 map_Ks p_brick_spec.jpg
 map_bump p_brick_nrm.jpg
+disp p_brick_height.jpg
 
 newmtl PaintWhite
 Ns 16

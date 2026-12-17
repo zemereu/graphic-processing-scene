@@ -180,6 +180,12 @@ namespace gps {
 					if (!normalTexturePath.empty()) {
 						textures.push_back(LoadTexture(basePath + normalTexturePath, "normalTexture"));
 					}
+
+					// "disp" in the .mtl: a height map (white = top) for the parallax occlusion mapping
+					std::string heightTexturePath = materials[materialId].displacement_texname;
+					if (!heightTexturePath.empty()) {
+						textures.push_back(LoadTexture(basePath + heightTexturePath, "heightTexture"));
+					}
 				}
 			}
 
@@ -191,6 +197,7 @@ namespace gps {
 				textures.push_back(flatNormalTexture());
 			}
 			gps::Mesh mesh(vertices, indices, textures);
+			for (const Texture& t : textures) mesh.parallax = mesh.parallax || t.type == "heightTexture";
 			if (materialId >= 0 && materialId < (int)materials.size()) {
 				std::string name = materials[materialId].name;
 				for (char& c : name) c = (char)tolower(c);
@@ -214,7 +221,7 @@ namespace gps {
 		}
 
 		gps::Texture currentTexture;
-		currentTexture.id = type == "normalTexture" ? loadTextureImage(path.c_str(), false) : ReadTextureFromFile(path.c_str());
+		currentTexture.id = (type == "normalTexture" || type == "heightTexture") ? loadTextureImage(path.c_str(), false) : ReadTextureFromFile(path.c_str());
 		currentTexture.type = std::string(type);
 		currentTexture.path = path;
 
@@ -267,6 +274,7 @@ namespace gps {
 			mesh.ground = src.ground;
 			mesh.paint = src.paint;
 			mesh.interior = src.interior;
+			mesh.parallax = src.parallax;
 			meshes.push_back(mesh);
 		}
 	}

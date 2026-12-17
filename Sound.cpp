@@ -4,6 +4,7 @@
 #include "Scene.hpp"
 #include "Traffic.hpp"
 #include "Birds.hpp"
+#include "Fireworks.hpp"
 #define NOMINMAX   // windows.h (seen through miniaudio by IntelliSense) must not define min / max
 #include "miniaudio.h"
 
@@ -36,6 +37,15 @@ static float carVoiceVolume[CAR_VOICES] = {};
 static ma_sound flockVoice;
 static bool flockVoiceReady = false;
 static glm::vec3 lastListener(0.0f);
+
+// the fireworks: each bang is heard from where it burst, as late as the sound takes to come (343 m/s)
+const int BANG_VOICES = 4;
+static ma_sound bangVoices[BANG_VOICES];
+static bool bangReady[BANG_VOICES] = {};
+static int nextBangVoice = 0;
+struct PendingBang { glm::vec3 position; float delay; };
+static std::vector<PendingBang> pendingBangs;
+const float SPEED_OF_SOUND = 343.0f;
 
 static bool initPlaced(ma_sound& sound, const char* file, float minDistance, float maxDistance) {
     if (ma_sound_init_from_file(&audioEngine, file, MA_SOUND_FLAG_DECODE, NULL, NULL, &sound) != MA_SUCCESS) return false;
@@ -84,6 +94,14 @@ void initSound() {
     if (thunderReady) ma_sound_set_attenuation_model(&thunderSound, ma_attenuation_model_none);   // only its direction
     for (int i = 0; i < CAR_VOICES; i++) carVoiceReady[i] = initPlaced(carVoices[i], "sounds/traffic.wav", 6.0f, 120.0f);
     flockVoiceReady = initPlaced(flockVoice, "sounds/birds.wav", 10.0f, 200.0f);
+    for (int i = 0; i < BANG_VOICES; i++) {
+        bangReady[i] = ma_sound_init_from_file(&audioEngine, "sounds/firework.wav", MA_SOUND_FLAG_DECODE, NULL, NULL,
+                                               &bangVoices[i]) == MA_SUCCESS;
+        if (!bangReady[i]) continue;
+        ma_sound_set_attenuation_model(&bangVoices[i], ma_attenuation_model_inverse);
+        ma_sound_set_min_distance(&bangVoices[i], 60.0f);
+        ma_sound_set_max_distance(&bangVoices[i], 3000.0f);
+    }
 }
 
 void updateSound() {
@@ -149,6 +167,24 @@ void updateSound() {
         setPlace(flockVoice, center, glm::vec3(0.0f));
         ma_sound_set_volume(&flockVoice, singing ? 0.8f * ambientScale : 0.0f);
     }
+    for (const glm::vec3& at : fireworkBursts) {
+        pendingBangs.push_back({ at, glm::distance(listener, at) / SPEED_OF_SOUND });
+    }
+    fireworkBursts.clear();   // heard once (in photo mode the fireworks stop, this list is not made again)
+    for (PendingBang& bang : pendingBangs) {
+        bang.delay -= glm::min(deltaTime, 0.1f);
+        if (bang.delay > 0.0f) continue;
+        int v = nextBangVoice;
+        nextBangVoice = (nextBangVoice + 1) % BANG_VOICES;
+        if (!bangReady[v]) continue;
+        ma_sound_set_position(&bangVoices[v], bang.position.x, bang.position.y, bang.position.z);
+        ma_sound_seek_to_pcm_frame(&bangVoices[v], 0);
+        ma_sound_set_pitch(&bangVoices[v], std::uniform_real_distribution<float>(0.85f, 1.15f)(soundRng));
+        ma_sound_set_volume(&bangVoices[v], 0.9f * ambientScale);
+        ma_sound_start(&bangVoices[v]);
+    }
+    pendingBangs.erase(std::remove_if(pendingBangs.begin(), pendingBangs.end(),
+                                      [](const PendingBang& b) { return b.delay <= 0.0f; }), pendingBangs.end());
     if (sinceStrike < lastSinceStrike) {   // a new flash: the thunder comes 0.5 - 3 s later
         thunderDelay = std::uniform_real_distribution<float>(0.5f, 3.0f)(soundRng);
     }
@@ -192,6 +228,7 @@ void shutdownSound() {
     for (int i = 0; i < CAR_VOICES; i++) if (carVoiceReady[i]) ma_sound_uninit(&carVoices[i]);
     if (flockVoiceReady) ma_sound_uninit(&flockVoice);
     if (thunderReady) ma_sound_uninit(&thunderSound);
+    for (int i = 0; i < BANG_VOICES; i++) if (bangReady[i]) ma_sound_uninit(&bangVoices[i]);
     ma_engine_uninit(&audioEngine);
     audioReady = false;
 }

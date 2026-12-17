@@ -9,6 +9,7 @@
 #include "Smoke.hpp"
 #include "Birds.hpp"
 #include "PostProcess.hpp"
+#include "Fireworks.hpp"
 #include "Collision.hpp"
 
 #include <algorithm>
@@ -56,6 +57,7 @@ GLuint resolveFBO = 0, resolveTexture = 0;
 
 // screen-space reflections read the previous frame: its color (half size) and depth, copied after the resolve
 bool ssrEnabled = true;
+bool parallaxEnabled = true;
 static GLuint historyColorFBO = 0, historyColorTexture = 0, historyDepthFBO = 0, historyDepthTexture = 0;
 static bool historyValid = false;
 static glm::mat4 historyViewProj(1.0f);
@@ -827,7 +829,7 @@ static void queuePedestrians() {
     float range = (depthPass ? PEDESTRIAN_SHADOW_DISTANCE : PEDESTRIAN_DISTANCE) * drawDistanceScale;
     for (const Pedestrian& p : pedestrians) {
         const Walk& w = walks[p.walk];
-        if (glm::distance(passCamera, w.points[0]) > range + w.length) continue;
+        if (glm::distance(passCamera, w.points[0]) > range + w.length + 30.0f) continue;   // + a crossing
         PedestrianPose pose = pedestrianPose(p);
         if (glm::distance(passCamera, glm::vec3(pose.body[3])) > range) continue;
         glm::vec2 fade(0.75f * range, range);
@@ -892,6 +894,17 @@ static void updateNearPlane() {
 // headlights and taillights at night: the cars nearest the camera get real lights (MAX_CAR_LIGHTS in lighting.glsl)
 const int MAX_CAR_LIGHTS = 12;
 const float CAR_LIGHT_DISTANCE = 180.0f;   // meters: farther cars only glow (their emissive lights)
+
+static void updateFireworkLights() {
+    glm::vec3 positions[MAX_FIREWORK_LIGHTS], colors[MAX_FIREWORK_LIGHTS];
+    int n = fireworkLights(positions, colors);
+    myBasicShader.useShaderProgram();
+    myBasicShader.setInt("numFireworkLights", n);
+    if (n > 0) {
+        myBasicShader.setVec3s("fireworkLightPos", n, positions);
+        myBasicShader.setVec3s("fireworkLightColor", n, colors);
+    }
+}
 
 static void updateCarLights() {
     myBasicShader.useShaderProgram();
@@ -997,6 +1010,7 @@ void renderFrame() {
     frameTime = (float)glfwGetTime();
     updateNearPlane();
     updateCarLights();
+    updateFireworkLights();
     gpuMark(PASS_SHADOWS);
     renderShadowMap();
     renderSpotShadowMaps();
@@ -1005,6 +1019,13 @@ void renderFrame() {
     renderReflection();
     bindReflection();
     gpuMark(PASS_SCENE);
+    // TAA: the scene through a projection moved by a fraction of a pixel, different each frame
+    glm::mat4 steadyProjection = projection;
+    glm::vec2 jitter = taaJitter();
+    projection[2][0] += jitter.x * 2.0f / sceneWidth;
+    projection[2][1] += jitter.y * 2.0f / sceneHeight;
+    myBasicShader.useShaderProgram();
+    myBasicShader.setMat4("projection", projection);
     glBindFramebuffer(GL_FRAMEBUFFER, msaaFBO);
     renderScene();
     gpuMark(PASS_GRASS);
@@ -1014,12 +1035,16 @@ void renderFrame() {
     renderBirds();
     renderSmoke();
     renderRain();
+    renderFireworks();
     renderLeaves();
     gpuMark(PASS_RESOLVE);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, msaaFBO);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, resolveFBO);
     glBlitFramebuffer(0, 0, sceneWidth, sceneHeight, 0, 0, sceneWidth, sceneHeight, GL_COLOR_BUFFER_BIT, GL_NEAREST);   // resolve: average the samples of each pixel
     glBlitFramebuffer(0, 0, sceneWidth, sceneHeight, 0, 0, sceneWidth, sceneHeight, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+    projection = steadyProjection;
+    myBasicShader.useShaderProgram();
+    myBasicShader.setMat4("projection", projection);
     if (ssrEnabled) keepHistory();
     renderPostProcess();
     gpuMark(PASS_TONE_MAP);
@@ -1070,6 +1095,7 @@ void renderReflection() {
     reflectionPass = true;
     renderScene();
     renderSkybox();
+    renderFireworks();   // in the lake too
     reflectionPass = false;
 
     glFrontFace(GL_CCW);
@@ -1089,6 +1115,7 @@ void bindReflection() {
     myBasicShader.setInt("reflectionTexture", REFLECTION_TEXTURE_UNIT);
     bool ssr = ssrEnabled && historyValid;
     myBasicShader.setInt("ssrEnabled", ssr);
+    myBasicShader.setInt("parallaxEnabled", parallaxEnabled);
     myBasicShader.setInt("debugView", debugView);
     if (ssr) {
         glActiveTexture(GL_TEXTURE0 + HISTORY_COLOR_TEXTURE_UNIT);

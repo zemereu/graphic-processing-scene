@@ -8,6 +8,7 @@
 #include "Weather.hpp"
 #include "Grass.hpp"
 #include "Smoke.hpp"
+#include "Fireworks.hpp"
 #include "Birds.hpp"
 #include "Sound.hpp"
 #include "PostProcess.hpp"
@@ -65,6 +66,19 @@ static void uiTimeOfDay() {
     snprintf(clock, sizeof(clock), "%02d:%02d", hours, minutes);
     ImGui::SliderFloat("Time", &timeOfDay, 0.0f, 23.99f, clock);
     ImGui::Checkbox("Day cycle", &dayCycleRunning);
+    ImGui::SameLine();
+    if (ImGui::Button("Time-lapse")) {   // a whole day in under a minute: the lights of the town come on one by one
+        dayCycleRunning = true;
+        dayCycleSpeed = 0.5f;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Normal")) dayCycleSpeed = DEFAULT_DAY_CYCLE_SPEED;
+    dayCycleSpeed = glm::clamp(dayCycleSpeed, 0.02f, 2.0f);   // also a value from settings.ini
+    float dayMinutes = 24.0f / dayCycleSpeed / 60.0f;
+    char speedLabel[48];
+    if (dayMinutes < 1.0f) snprintf(speedLabel, sizeof(speedLabel), "a day in %.0f s", dayMinutes * 60.0f);
+    else snprintf(speedLabel, sizeof(speedLabel), "a day in %.1f min", dayMinutes);
+    ImGui::SliderFloat("Speed", &dayCycleSpeed, 0.02f, 2.0f, speedLabel, ImGuiSliderFlags_Logarithmic);
 }
 
 static void uiWeather() {
@@ -118,6 +132,8 @@ static void uiScene() {
     ImGui::Checkbox("Birds", &birdsEnabled);
     ImGui::SameLine();
     ImGui::Checkbox("Smoke", &smokeEnabled);
+    ImGui::SameLine();
+    ImGui::Checkbox("Fireworks", &fireworksEnabled);
     ImGui::Checkbox("Grass", &grassEnabled);
     ImGui::SameLine();
     ImGui::Checkbox("Leaves", &leavesEnabled);
@@ -145,6 +161,8 @@ static void uiEffects() {
     ImGui::SameLine();
     ImGui::Checkbox("SSR", &ssrEnabled);
     ImGui::SameLine();
+    ImGui::Checkbox("Parallax", &parallaxEnabled);
+    ImGui::SameLine();
     ImGui::Checkbox("Soft shadows", &softShadowsEnabled);
     ImGui::Checkbox("Clouds", &cloudShadowsEnabled);
     ImGui::SameLine();
@@ -152,6 +170,8 @@ static void uiEffects() {
     ImGui::SameLine();
     ImGui::Checkbox("Auto exposure", &autoExposureEnabled);
     ImGui::Checkbox("Lens flare", &lensFlareEnabled);
+    ImGui::SameLine();
+    ImGui::Checkbox("Motion blur", &motionBlurEnabled);
     ImGui::SameLine();
     ImGui::Checkbox("Depth of field", &depthOfFieldEnabled);
     if (depthOfFieldEnabled) {
@@ -162,6 +182,8 @@ static void uiEffects() {
     if (ImGui::Checkbox("MSAA 4x", &antialiasingEnabled)) {
         createSceneFramebuffers(sceneWidth, sceneHeight);
     }
+    ImGui::SameLine();
+    ImGui::Checkbox("TAA", &taaEnabled);
     ImGui::SameLine();
     ImGui::Checkbox("FXAA", &fxaaEnabled);
     ImGui::SameLine();
@@ -202,16 +224,16 @@ static void uiTours() {
 }
 
 static void uiKeyMap() {
-    if (ImGui::CollapsingHeader("Key map")) {
+    {
         if (ImGui::BeginTable("keymap", 2, ImGuiTableFlags_SizingFixedFit)) {
             keyRow("W A S D", "Move camera");
             keyRow("Shift", "Move faster");
             keyRow("Mouse", "Look around");
-            keyRow("M", "Free / capture cursor");
+            keyRow("M", "Free / capture cursor (map clicks)");
             keyRow("1 / 2 / 3", "Solid / wireframe / points");
             keyRow("4", "Smooth / flat shading");
             keyRow("Arrows", "Move building");
-            keyRow("Q / E", "Rotate building");
+            keyRow(", / .", "Rotate building");
             keyRow("Z / X", "Scale building down / up");
             keyRow("R", "Reset building");
             keyRow("N", "Jump to day / night");
@@ -234,8 +256,9 @@ static void uiKeyMap() {
             keyRow("Y", "Start / stop landmarks tour");
             keyRow("U", "Start / stop the flight north - south");
             keyRow("I", "Start / stop the flight east - west");
-            keyRow("H", "Hide / show this panel");
-            keyRow("Esc", "Exit");
+            keyRow("H", "Hide / show the info overlay");
+            keyRow("Esc", "Menu: options, keys");
+            keyRow("Q", "Quit");
             ImGui::EndTable();
         }
     }
@@ -334,6 +357,88 @@ static void uiShadowCascades() {
     ImGui::End();
 }
 
+// the menu (Esc): resume, the settings in tabs, the keys, quit. The scene goes on behind it
+bool menuOpen = false;
+int menuPage = 0;   // 0 main, 1 options, 2 keys
+static int cursorBeforeMenu = GLFW_CURSOR_DISABLED;
+
+void toggleMenu() {
+    GLFWwindow* window = myWindow.getWindow();
+    menuOpen = !menuOpen;
+    if (menuOpen) {
+        menuPage = 0;
+        cursorBeforeMenu = glfwGetInputMode(window, GLFW_CURSOR);
+        glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+        for (int k = 0; k < 1024; k++) pressedKeys[k] = false;   // W held when Esc was pressed: don't keep walking
+    } else {
+        glfwSetInputMode(window, GLFW_CURSOR, cursorBeforeMenu);
+        firstMouse = true;
+    }
+}
+
+static bool menuButton(const char* label) {
+    return ImGui::Button(label, ImVec2(ImGui::GetContentRegionAvail().x, 0.0f));
+}
+
+static void uiMenu() {
+    ImGuiIO& io = ImGui::GetIO();
+    ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0.0f, 0.0f), io.DisplaySize, IM_COL32(0, 0, 0, 110));
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
+                             ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse;
+    if (menuPage == 0) {
+        ImGui::SetNextWindowSize(ImVec2(300.0f, 0.0f));
+        ImGui::Begin("Menu", nullptr, flags | ImGuiWindowFlags_AlwaysAutoResize);
+        ImGui::SetWindowFontScale(1.4f);
+        ImGui::TextUnformatted("Soviet Town");
+        ImGui::Separator();
+        if (menuButton("Resume")) toggleMenu();
+        if (menuButton("Options")) menuPage = 1;
+        if (menuButton("Keys")) menuPage = 2;
+        if (menuButton("Quit")) glfwSetWindowShouldClose(myWindow.getWindow(), GL_TRUE);
+        ImGui::SetWindowFontScale(1.0f);
+        ImGui::End();
+        return;
+    }
+    ImGui::SetNextWindowSize(ImVec2(glm::min(620.0f, io.DisplaySize.x - 40.0f), glm::min(560.0f, io.DisplaySize.y - 40.0f)));
+    ImGui::Begin(menuPage == 1 ? "Options" : "Keys", nullptr, flags);
+    if (ImGui::Button("< Back") ) menuPage = 0;
+    ImGui::SameLine();
+    ImGui::TextDisabled("Esc: back to the scene");
+    ImGui::Separator();
+    if (menuPage == 1 && ImGui::BeginTabBar("options")) {
+        if (ImGui::BeginTabItem("Graphics")) {
+            ImGui::BeginChild("g");
+            uiGraphics();
+            uiEffects();
+            uiPerformance();
+            ImGui::EndChild();
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Time and weather")) {
+            ImGui::BeginChild("t");
+            uiTimeOfDay();
+            uiWeather();
+            ImGui::EndChild();
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Scene")) {
+            ImGui::BeginChild("s");
+            uiScene();
+            uiTours();
+            ImGui::EndChild();
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
+    }
+    if (menuPage == 2) {
+        ImGui::BeginChild("k");
+        uiKeyMap();
+        ImGui::EndChild();
+    }
+    ImGui::End();
+}
+
 void renderUI() {
     ImGuiIO& io = ImGui::GetIO();
     bool cursorFree = glfwGetInputMode(myWindow.getWindow(), GLFW_CURSOR) == GLFW_CURSOR_NORMAL;
@@ -345,25 +450,20 @@ void renderUI() {
     ImGui::NewFrame();
 
     if (!showUI) profilerEnabled = false;
-    if (showUI) {
+    if (showUI && !menuOpen) {   // a small overlay: the settings are in the menu (Esc)
         ImGui::SetNextWindowPos(ImVec2(10.0f, 10.0f), ImGuiCond_Always);
-        ImGui::SetNextWindowBgAlpha(0.7f);
-        ImGui::Begin("Controls", nullptr,
-            ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
-        ImGui::Text("FPS: %.0f", ImGui::GetIO().Framerate);
-        uiGraphics();
-        uiTimeOfDay();
-        uiWeather();
-        uiScene();
-        uiEffects();
-        uiPerformance();
-        uiTours();
+        ImGui::SetNextWindowBgAlpha(0.6f);
+        ImGui::Begin("Info", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_AlwaysAutoResize |
+            ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+        int hours = (int)timeOfDay, minutes = (int)((timeOfDay - hours) * 60.0f);
+        ImGui::Text("FPS %.0f   %02d:%02d", io.Framerate, hours, minutes);
+        if (tourActive) ImGui::ProgressBar(tourTime / tourLength(), ImVec2(200.0f, 0.0f), TOUR_NAMES[tourKind]);
         uiProfiler();
-        uiKeyMap();
-        ImGui::TextDisabled(cursorFree ? "Press M to control the camera" : "Press M to use the buttons");
+        ImGui::TextDisabled("Esc: menu   H: hide");
         ImGui::End();
-        if (showShadowMap && shadowsEnabled) uiShadowCascades();
     }
+    if (showShadowMap && shadowsEnabled && !menuOpen) uiShadowCascades();
+    if (menuOpen) uiMenu();
     uiMinimap();
     if (lastScreenshotTime > noticeTime) showNotice("Saved " + lastScreenshot);
     if (photoMode && glfwGetTime() - noticeTime > 2.5) {

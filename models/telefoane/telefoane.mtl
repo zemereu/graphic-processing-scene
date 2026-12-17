@@ -79,6 +79,7 @@ illum 2
 map_Kd p_cobble_grey_diff.jpg
 map_Ks p_cobble_grey_spec.jpg
 map_bump p_cobble_grey_nrm.jpg
+disp p_cobble_grey_height.jpg
 
 newmtl PaintRed
 Ns 16

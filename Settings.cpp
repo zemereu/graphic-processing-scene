@@ -4,6 +4,7 @@
 #include "Lighting.hpp"
 #include "Weather.hpp"
 #include "PostProcess.hpp"
+#include "Fireworks.hpp"
 #include "Grass.hpp"
 #include "Smoke.hpp"
 #include "Birds.hpp"
@@ -43,6 +44,8 @@ static const std::vector<BoolSetting>& boolSettings() {
         { "mesh_culling", &meshCullingEnabled }, { "occlusion_culling", &occlusionCullingEnabled },
         { "shadow_cache", &shadowCacheEnabled }, { "instancing", &instancingEnabled },
         { "small_detail_lod", &smallDetailLodEnabled },
+        { "taa", &taaEnabled }, { "motion_blur", &motionBlurEnabled }, { "parallax", &parallaxEnabled },
+        { "fireworks", &fireworksEnabled },
     };
     return list;
 }
@@ -56,6 +59,7 @@ static const std::vector<FloatSetting>& floatSettings() {
     static const std::vector<FloatSetting> list = {
         { "time_of_day", &timeOfDay }, { "fog_density", &fogDensity }, { "winter_filter", &gloomFilter },
         { "wind_speed", &windSpeed }, { "wind_direction", &windDirection }, { "sharpness", &sharpness },
+        { "day_cycle_speed", &dayCycleSpeed },
     };
     return list;
 }
