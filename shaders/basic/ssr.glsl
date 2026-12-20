@@ -55,3 +55,31 @@ vec4 screenSpaceReflection(vec3 origin, vec3 dir)
     }
     return vec4(0.0f);
 }
+
+// contact shadows: the short shadows the shadow map is too coarse for (under a car, a bench, at the foot of
+// a pole, in the joints of a facade). From the point a few steps towards the sun through the previous
+// frame's depth: if one of them is just behind something there, the sun is blocked
+uniform bool contactShadowsEnabled;
+const int CONTACT_STEPS = 10;
+
+float contactShadow(vec3 toSun, vec3 normalWorld)
+{
+    float dist = length(fPosEye);
+    if (!contactShadowsEnabled || dist > 70.0f) return 0.0f;
+    float rayLength = 0.5f + 0.012f * dist;
+    float stepLength = rayLength / float(CONTACT_STEPS);
+    float jitter = fract(52.9829189f * fract(dot(gl_FragCoord.xy, vec2(0.06711056f, 0.00583715f))));
+    vec3 p = worldPos + normalWorld * (0.03f + 0.002f * dist) + toSun * stepLength * jitter;
+    float thickness = 0.35f + 0.02f * dist;   // what is farther behind than this is another surface, not a blocker
+    for (int i = 0; i < CONTACT_STEPS; i++) {
+        p += toSun * stepLength;
+        vec3 s = ssrProject(p);
+        if (s.z <= 0.0f || any(lessThan(s.xy, vec2(0.0f))) || any(greaterThan(s.xy, vec2(1.0f)))) return 0.0f;
+        float behind = s.z - ssrLinearDepth(texture(prevDepth, s.xy).r);
+        if (behind > 0.02f + 0.004f * dist && behind < thickness) {
+            vec2 edge = min(s.xy, 1.0f - s.xy);
+            return smoothstep(0.0f, 0.05f, min(edge.x, edge.y)) * (1.0f - smoothstep(45.0f, 70.0f, dist));
+        }
+    }
+    return 0.0f;
+}

@@ -1,4 +1,6 @@
 #include "Lighting.hpp"
+#include "Atmosphere.hpp"
+#include "Scene.hpp"
 #include "Renderer.hpp"
 #include "Weather.hpp"
 #include "stb_image.h"
@@ -111,9 +113,87 @@ void toggleDayNight() {
     updateDayCycle();
 }
 
+// all the street lamps (the layout's and the town's ~700) in a grid of cells over the map, each cell with the
+// list of the lamps that reach it; one buffer texture (lamp_grid.glsl). Built once, the first time it is bound
+bool clusteredLightsEnabled = true;
+static GLuint lampGridBuffer = 0, lampGridTexture = 0;
+static glm::vec2 lampGridOrigin(0.0f);
+static glm::ivec2 lampGridSize(0);
+static int lampCount = 0;
+
+static void buildLampGrid() {
+    std::vector<glm::vec3> lamps;
+    std::vector<float> ranges;
+    // the lamps of the squares (the layout's) light the facades around them: they reach farther
+    for (const glm::vec3& base : LAMP_POSITIONS) {
+        lamps.push_back(base + glm::vec3(0.0f, LAMP_LIGHT_HEIGHT, 0.0f));
+        ranges.push_back(SQUARE_LAMP_RANGE);
+    }
+    for (const CityProp& prop : cityProps_) {
+        if (prop.car < 0) {
+            lamps.push_back(glm::vec3(prop.model * glm::vec4(0.0f, LAMP_LIGHT_HEIGHT, 0.0f, 1.0f)));
+            ranges.push_back(LAMP_RANGE);
+        }
+    }
+    lampCount = (int)lamps.size();
+    glm::vec2 low(1e9f), high(-1e9f);
+    for (const glm::vec3& l : lamps) {
+        low = glm::min(low, glm::vec2(l.x, l.z) - SQUARE_LAMP_RANGE);
+        high = glm::max(high, glm::vec2(l.x, l.z) + SQUARE_LAMP_RANGE);
+    }
+    if (lamps.empty()) { low = glm::vec2(0.0f); high = glm::vec2(LAMP_GRID_CELL); }
+    lampGridOrigin = low;
+    lampGridSize = glm::max(glm::ivec2(glm::ceil((high - low) / LAMP_GRID_CELL)), glm::ivec2(1));
+    std::vector<std::vector<int>> cells(lampGridSize.x * lampGridSize.y);
+    for (int i = 0; i < (int)lamps.size(); i++) {
+        glm::vec2 p(lamps[i].x, lamps[i].z);
+        float range = ranges[i];
+        glm::ivec2 a = glm::ivec2(glm::floor((p - range - lampGridOrigin) / LAMP_GRID_CELL));
+        glm::ivec2 b = glm::ivec2(glm::floor((p + range - lampGridOrigin) / LAMP_GRID_CELL));
+        for (int y = glm::max(a.y, 0); y <= glm::min(b.y, lampGridSize.y - 1); y++) {
+            for (int x = glm::max(a.x, 0); x <= glm::min(b.x, lampGridSize.x - 1); x++) {
+                // the nearest point of the cell to the lamp: does the light get there at all?
+                glm::vec2 cellLow = lampGridOrigin + glm::vec2(x, y) * LAMP_GRID_CELL;
+                glm::vec2 nearest = glm::clamp(p, cellLow, cellLow + LAMP_GRID_CELL);
+                if (glm::distance(nearest, p) <= range) cells[y * lampGridSize.x + x].push_back(i);
+            }
+        }
+    }
+    std::vector<float> data(cells.size() * 4, 0.0f);
+    for (size_t c = 0; c < cells.size(); c++) {
+        data[c * 4 + 0] = (float)(data.size() / 4);
+        data[c * 4 + 1] = (float)cells[c].size();
+        for (int i : cells[c]) data.insert(data.end(), { lamps[i].x, lamps[i].y, lamps[i].z, ranges[i] });
+    }
+    glGenBuffers(1, &lampGridBuffer);
+    glBindBuffer(GL_TEXTURE_BUFFER, lampGridBuffer);
+    glBufferData(GL_TEXTURE_BUFFER, data.size() * sizeof(float), data.data(), GL_STATIC_DRAW);
+    glGenTextures(1, &lampGridTexture);
+    glBindTexture(GL_TEXTURE_BUFFER, lampGridTexture);
+    glTexBuffer(GL_TEXTURE_BUFFER, GL_RGBA32F, lampGridBuffer);
+    glBindTexture(GL_TEXTURE_BUFFER, 0);
+    glBindBuffer(GL_TEXTURE_BUFFER, 0);
+}
+
+void bindLampGrid(gps::Shader& shader) {
+    if (lampGridTexture == 0) buildLampGrid();
+    glActiveTexture(GL_TEXTURE0 + LAMP_GRID_TEXTURE_UNIT);
+    glBindTexture(GL_TEXTURE_BUFFER, lampGridTexture);
+    glActiveTexture(GL_TEXTURE0);
+    shader.setInt("clusteredLights", clusteredLightsEnabled);
+    shader.setInt("lampGrid", LAMP_GRID_TEXTURE_UNIT);
+    shader.setVec2("lampGridOrigin", lampGridOrigin);
+    shader.setFloat("lampGridCell", LAMP_GRID_CELL);
+    glUniform2i(gps::Shader::location(shader.shaderProgram, "lampGridSize"), lampGridSize.x, lampGridSize.y);
+}
+
+int litLampCount() {
+    return clusteredLightsEnabled ? lampCount : (int)glm::min(LAMP_POSITIONS.size(), (size_t)16);
+}
+
 void applyLighting() {
     myBasicShader.useShaderProgram();
-    myBasicShader.setInt("numPointLights", nightMode ? (GLint)LAMP_POSITIONS.size() : 0);
+    myBasicShader.setInt("numPointLights", nightMode ? (GLint)glm::min(LAMP_POSITIONS.size(), (size_t)16) : 0);
     myBasicShader.setInt("numSpotLights", floodlightsOn ? (GLint)SPOT_LIGHTS.size() : 0);
     glm::vec3 sky = nightMode ? NIGHT_SKY : DAY_SKY;
     glClearColor(sky.r, sky.g, sky.b, 1.0f);
@@ -152,13 +232,14 @@ void initSkybox() {
 // how much of each sky (dayFactor), how they are turned, and their textures
 void setSkyUniforms(gps::Shader& shader) {
     shader.setFloat("daylight", dayFactor);
-    shader.setFloat("daySkyAngle", daySkyAngle);
+    shader.setInt("proceduralSky", proceduralSkyEnabled);
+    shader.setFloat("daySkyAngle", proceduralSkyEnabled ? 0.0f : daySkyAngle);   // the computed sky is already where the sun is
     shader.setFloat("nightSkyAngle", nightSkyAngle);
     shader.setVec3("sunDirection", sunDirection(timeOfDay));
     shader.setVec3("flashDirection", flashDirection);
     shader.setVec3("flashColor", flashColor);
     glActiveTexture(GL_TEXTURE0 + DAY_SKY_TEXTURE_UNIT);
-    glBindTexture(GL_TEXTURE_CUBE_MAP, daySky.GetTextureId());
+    glBindTexture(GL_TEXTURE_CUBE_MAP, proceduralSkyEnabled ? atmosphereCubemap : daySky.GetTextureId());
     glActiveTexture(GL_TEXTURE0 + NIGHT_SKY_TEXTURE_UNIT);
     glBindTexture(GL_TEXTURE_CUBE_MAP, nightSky.GetTextureId());
     glActiveTexture(GL_TEXTURE0);
@@ -167,6 +248,8 @@ void setSkyUniforms(gps::Shader& shader) {
 void bindSkyTexture() {
     myBasicShader.useShaderProgram();
     setSkyUniforms(myBasicShader);
+    setSkyLightUniforms(myBasicShader);
+    bindLampGrid(myBasicShader);
 }
 
 void renderSkybox() {

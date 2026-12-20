@@ -24,6 +24,7 @@ std::vector<glm::vec3> ssaoKernel;
 
 // temporal antialiasing and motion blur: full resolution, in HDR, before the tone mapping
 bool taaEnabled = true, motionBlurEnabled = true;
+bool gtaoEnabled = true;
 gps::Shader taaShader, motionBlurShader;
 static GLuint taaFBO[2] = { 0, 0 }, taaTexture[2] = { 0, 0 }, blurFBO = 0, blurTexture = 0;
 static int taaCurrent = 0;
@@ -32,7 +33,98 @@ static glm::mat4 previousViewProj(1.0f);
 static int jitterIndex = 0;
 static GLuint sceneColorTexture = 0;   // what the tone mapping shows: the resolved scene, after TAA and blur
 
+// the finish of the picture: a color grade from a 3D lookup table (32 x 32 x 32, made here from a few
+// formulas), a vignette, chromatic aberration at the edges, and dirt on the lens lit up by the bloom
+int colorGrade = GRADE_FILM;
+bool vignetteEnabled = true, chromaticAberrationEnabled = true, lensDirtEnabled = true;
+const char* COLOR_GRADE_NAMES[COLOR_GRADES] = { "None", "Film", "Cold", "Faded" };
+static GLuint gradeLuts[COLOR_GRADES] = { 0 };
+static GLuint lensDirtTexture = 0;
+const int LUT_SIZE = 32;
+
+static glm::vec3 gradeColor(int grade, glm::vec3 c) {
+    float lum = glm::dot(c, glm::vec3(0.2126f, 0.7152f, 0.0722f));
+    switch (grade) {
+    case GRADE_FILM: {   // a soft S-curve, teal shadows and warm highlights, a little more color
+        c = glm::mix(glm::vec3(lum), c, 1.12f);
+        glm::vec3 s = c * c * (3.0f - 2.0f * c);
+        c = glm::mix(c, s, 0.35f);
+        c += (1.0f - lum) * glm::vec3(-0.015f, 0.005f, 0.025f) + lum * glm::vec3(0.025f, 0.008f, -0.02f);
+        break;
+    }
+    case GRADE_COLD: {   // a grey winter morning: blue, less color, darker reds
+        c = glm::mix(glm::vec3(lum), c, 0.75f);
+        c *= glm::vec3(0.93f, 0.98f, 1.06f);
+        c = glm::mix(c, c * c * (3.0f - 2.0f * c), 0.2f);
+        break;
+    }
+    case GRADE_FADED: {   // old film: the blacks lifted, the whites lowered, the colors washed out
+        c = glm::mix(glm::vec3(lum), c, 0.7f);
+        c = glm::mix(glm::vec3(0.06f, 0.055f, 0.07f), glm::vec3(0.93f, 0.91f, 0.86f), c);
+        break;
+    }
+    default: break;
+    }
+    return glm::clamp(c, 0.0f, 1.0f);
+}
+
+static void createGradeLuts() {
+    std::vector<unsigned char> data(LUT_SIZE * LUT_SIZE * LUT_SIZE * 3);
+    for (int g = 0; g < COLOR_GRADES; g++) {
+        for (int b = 0; b < LUT_SIZE; b++) for (int gg = 0; gg < LUT_SIZE; gg++) for (int r = 0; r < LUT_SIZE; r++) {
+            glm::vec3 c = gradeColor(g, glm::vec3(r, gg, b) / (float)(LUT_SIZE - 1));
+            size_t i = ((size_t)(b * LUT_SIZE + gg) * LUT_SIZE + r) * 3;
+            data[i] = (unsigned char)(c.r * 255.0f + 0.5f);
+            data[i + 1] = (unsigned char)(c.g * 255.0f + 0.5f);
+            data[i + 2] = (unsigned char)(c.b * 255.0f + 0.5f);
+        }
+        glGenTextures(1, &gradeLuts[g]);
+        glBindTexture(GL_TEXTURE_3D, gradeLuts[g]);
+        glTexImage3D(GL_TEXTURE_3D, 0, GL_RGB8, LUT_SIZE, LUT_SIZE, LUT_SIZE, 0, GL_RGB, GL_UNSIGNED_BYTE, data.data());
+        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        for (GLenum wrap : { GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T, GL_TEXTURE_WRAP_R }) glTexParameteri(GL_TEXTURE_3D, wrap, GL_CLAMP_TO_EDGE);
+    }
+    glBindTexture(GL_TEXTURE_3D, 0);
+}
+
+// dirt on the lens: soft round specks of different sizes and a few smears, drawn once into a texture
+static void createLensDirt() {
+    const int W = 512, H = 288;
+    std::vector<float> dirt(W * H, 0.0f);
+    std::mt19937 rng(77);
+    std::uniform_real_distribution<float> u(0.0f, 1.0f);
+    for (int k = 0; k < 140; k++) {
+        float cx = u(rng) * W, cy = u(rng) * H, radius = 3.0f + 22.0f * u(rng) * u(rng), strength = 0.15f + 0.6f * u(rng);
+        float stretch = k < 12 ? 3.0f + 4.0f * u(rng) : 1.0f;   // the first few are smears
+        float angle = u(rng) * 3.14159f, ca = cos(angle), sa = sin(angle);
+        int r = (int)(radius * stretch) + 2;
+        for (int y = glm::max((int)cy - r, 0); y < glm::min((int)cy + r, H); y++) {
+            for (int x = glm::max((int)cx - r, 0); x < glm::min((int)cx + r, W); x++) {
+                float dx = x - cx, dy = y - cy;
+                float along = (dx * ca + dy * sa) / stretch, across = -dx * sa + dy * ca;
+                float d = sqrt(along * along + across * across) / radius;
+                if (d < 1.0f) dirt[y * W + x] += strength * (1.0f - d * d) * (0.7f + 0.3f * (d > 0.8f ? 1.0f : 0.0f));
+            }
+        }
+    }
+    std::vector<unsigned char> pixels(W * H);
+    for (int i = 0; i < W * H; i++) pixels[i] = (unsigned char)(glm::clamp(dirt[i], 0.0f, 1.0f) * 255.0f);
+    glGenTextures(1, &lensDirtTexture);
+    glBindTexture(GL_TEXTURE_2D, lensDirtTexture);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, W, H, 0, GL_RED, GL_UNSIGNED_BYTE, pixels.data());
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+}
+
 void initPostProcess() {
+    createGradeLuts();
+    createLensDirt();
     bloomShader.loadShader("shaders/screen.vert", "shaders/bloom.frag");
     godRaysShader.loadShader("shaders/screen.vert", "shaders/godrays.frag");
     ssaoShader.loadShader("shaders/screen.vert", "shaders/ssao.frag");
@@ -133,6 +225,7 @@ void renderSSAO() {
     ssaoShader.setMat4("projection", projection);
     ssaoShader.setMat4("invProjection", glm::inverse(projection));
     ssaoShader.setFloat("radius", SSAO_RADIUS);
+    ssaoShader.setInt("gtao", gtaoEnabled);
     ssaoShader.setVec2("texelSize", glm::vec2(1.0f / glm::max(sceneWidth / 2, 1), 1.0f / glm::max(sceneHeight / 2, 1)));
     bindTexture(0, resolveDepthTexture);
 
@@ -225,7 +318,7 @@ void renderLightBeams() {
     volumetricShader.setVec2("spotShadowNearFar", glm::vec2(SPOT_SHADOW_NEAR, SPOT_SHADOW_FAR));
     std::vector<glm::vec3> lamps;
     for (const glm::vec3& base : LAMP_POSITIONS) lamps.push_back(base + glm::vec3(0.0f, LAMP_LIGHT_HEIGHT, 0.0f));
-    volumetricShader.setInt("numPointLights", nightMode ? (GLint)lamps.size() : 0);
+    volumetricShader.setInt("numPointLights", nightMode ? (GLint)glm::min(lamps.size(), (size_t)16) : 0);
     volumetricShader.setVec3s("pointLightPos", (int)lamps.size(), &lamps[0]);
     volumetricShader.setVec3("pointLightColor", LAMP_COLOR);
     bindTexture(0, resolveDepthTexture);
@@ -463,6 +556,18 @@ void renderScreenQuad() {
     screenShader.setInt("depthOfField", depthOfFieldEnabled && debugView == 0);
     screenShader.setFloat("aperture", aperture);
     screenShader.setInt("debugView", debugView);
+    bool finish = active && debugView == 0;
+    glActiveTexture(GL_TEXTURE0 + 7);
+    glBindTexture(GL_TEXTURE_2D, lensDirtTexture);
+    glActiveTexture(GL_TEXTURE0 + 8);
+    glBindTexture(GL_TEXTURE_3D, gradeLuts[glm::clamp(colorGrade, 0, COLOR_GRADES - 1)]);
+    glActiveTexture(GL_TEXTURE0);
+    screenShader.setInt("lensDirt", 7);
+    screenShader.setInt("gradeLut", 8);
+    screenShader.setInt("colorGrade", finish ? colorGrade : 0);
+    screenShader.setFloat("lensDirtStrength", finish && lensDirtEnabled && bloomEnabled ? LENS_DIRT_STRENGTH : 0.0f);
+    screenShader.setFloat("vignette", finish && vignetteEnabled ? VIGNETTE_STRENGTH : 0.0f);
+    screenShader.setFloat("chromaticAberration", finish && chromaticAberrationEnabled ? CHROMATIC_ABERRATION : 0.0f);
     setLensFlares(screenShader);
     drawFullscreen();
     // FXAA, then sharpening, each from one picture into the next and the last one into the window

@@ -56,7 +56,10 @@ namespace gps {
         int ground = 0;
         bool paint = false;
         bool interior = false;   // a lit window: a room drawn behind it (interior mapping)
-        bool parallax = false;   // has a height map: parallax occlusion mapping (the pavers, the cobblestones)
+        bool parallax = false;
+        bool foliage = false;     // leaves and needles: the sun shines through them from behind
+        float roughness = 0.8f;   // physically based shading (Model3D.cpp gives them from the material)
+        float metalness = 0.0f;   // has a height map: parallax occlusion mapping (the pavers, the cobblestones)
 
 	    Mesh(std::vector<Vertex> vertices, std::vector<GLuint> indices, std::vector<Texture> textures);
 

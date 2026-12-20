@@ -30,9 +30,20 @@ uniform float spotCutOff;
 uniform float spotOuterCutOff;
 
 const float ambientStrength = 0.2f;
-const float SKY_AMBIENT = 0.5f;
-const float specularStrength = 0.5f;
+const float SKY_AMBIENT = 0.55f;
+const float specularStrength = 0.5f;   // the weight of the highlights (the rain raises it)
 const float shininess = 32.0f;
+const float PI = 3.14159265f;
+
+// physically based shading: GGX microfacets (Cook-Torrance), with a roughness and a metalness per material
+// (Model3D.cpp). The rain and the snow still work through matShininess, turned into a roughness here
+uniform float materialRoughness;   // perceptual: 0 mirror .. 1 chalk
+uniform float materialMetalness;
+// the light of all the sky: irradiance / pi in 9 spherical harmonics (Atmosphere.cpp), day and night mixed
+uniform vec3 skySH[9];
+uniform bool specularAAEnabled;
+uniform bool foliage;                // leaves: they let the light through
+uniform bool translucencyEnabled;
 // point light attenuation (Lab 8): street lamps reach ~70 m, floodlights ~300 m
 const float constantAtt = 1.0f;
 const float linearAtt = 0.06f;
@@ -41,6 +52,7 @@ const float spotLinearAtt = 0.016f;
 const float spotQuadraticAtt = 0.0009f;
 
 #include "shadows.glsl"
+#include "../common/lamp_grid.glsl"
 
 float matShininess = shininess;
 float matSpecular = specularStrength;
@@ -49,39 +61,130 @@ vec3 ambient = vec3(0.0f);
 vec3 diffuse = vec3(0.0f);
 vec3 specular = vec3(0.0f);
 
+float pbrAlpha = 0.25f;       // GGX alpha = roughness squared
+float pbrRoughness = 0.5f;
+vec3 pbrF0 = vec3(0.04f);     // the reflectance looking straight at it: 4% for stone and paint, the color for metal
+float pbrMetal = 0.0f;
+
+float roughnessToShininess(float roughness)
+{
+    float a = max(roughness * roughness, 0.002f);
+    return 2.0f / (a * a) - 2.0f;
+}
+
+// after the rain and the snow have changed the surface: its alpha, widened where the normal changes faster
+// than a pixel (specular antialiasing, Kaplanyan / Toksvig: no sparkling highlights on far normal maps)
+void preparePBR(vec3 albedo)
+{
+    pbrAlpha = sqrt(2.0f / (matShininess + 2.0f));
+    if (specularAAEnabled) {
+        vec3 dndx = dFdx(normalEye), dndy = dFdy(normalEye);
+        float variance = 0.25f * (dot(dndx, dndx) + dot(dndy, dndy));
+        pbrAlpha = sqrt(min(pbrAlpha * pbrAlpha + min(2.0f * variance, 0.18f), 1.0f));
+    }
+    pbrRoughness = sqrt(pbrAlpha);
+    pbrMetal = materialMetalness;
+    pbrF0 = mix(vec3(0.04f), albedo, pbrMetal);
+}
+
+vec3 fresnelSchlick(vec3 f0, float cosTheta)
+{
+    return f0 + (1.0f - f0) * pow(clamp(1.0f - cosTheta, 0.0f, 1.0f), 5.0f);   // pow of a negative: NaN
+}
+
 void addLight(vec3 lightDirEye, vec3 color, float att, float shadow, float ambientAmount)
 {
     ambient += att * ambientStrength * ambientAmount * color;
-    diffuse += (1.0f - shadow) * att * max(dot(normalEye, lightDirEye), 0.0f) * color;
+    float nDotL = max(dot(normalEye, lightDirEye), 0.0f);
+    if (nDotL <= 0.0f) return;
+    vec3 radiance = (1.0f - shadow) * att * nDotL * color;
 
-    // Blinn-Phong: half vector instead of the reflection vector
     vec3 halfVector = normalize(lightDirEye + viewDir);
-    float specCoeff = pow(max(dot(normalEye, halfVector), 0.0f), surfaceMode == 2 ? 300.0f : matShininess);
-    specular += (1.0f - shadow) * att * matSpecular * specCoeff * color;
+    float nDotH = max(dot(normalEye, halfVector), 0.0f);
+    float nDotV = max(dot(normalEye, viewDir), 1e-3f);
+    float a2 = pbrAlpha * pbrAlpha;
+    float d = nDotH * nDotH * (a2 - 1.0f) + 1.0f;
+    float distribution = a2 / (PI * d * d);                                // GGX: how many microfacets face H
+    float k = (pbrRoughness + 1.0f) * (pbrRoughness + 1.0f) / 8.0f;
+    float geometry = nDotL / (nDotL * (1.0f - k) + k) * nDotV / (nDotV * (1.0f - k) + k);   // Smith: self-shadowing
+    vec3 fresnel = fresnelSchlick(pbrF0, max(dot(viewDir, halfVector), 0.0f));
+    vec3 brdf = distribution * geometry * fresnel / (4.0f * nDotL * nDotV);
+
+    diffuse += radiance * (1.0f - fresnel);
+    // times pi: the diffuse term here has no 1 / pi either (the lights' colors are set for that)
+    specular += radiance * brdf * PI * (matSpecular / specularStrength);
+}
+
+// irradiance / pi from the sky's harmonics, for a world-space normal
+vec3 skyIrradiance(vec3 n)
+{
+    vec3 e = skySH[0] * 0.282095f
+           + skySH[1] * 0.488603f * n.y + skySH[2] * 0.488603f * n.z + skySH[3] * 0.488603f * n.x
+           + skySH[4] * 1.092548f * n.x * n.y + skySH[5] * 1.092548f * n.y * n.z
+           + skySH[6] * 0.315392f * (3.0f * n.z * n.z - 1.0f) + skySH[7] * 1.092548f * n.x * n.z
+           + skySH[8] * 0.546274f * (n.x * n.x - n.y * n.y);
+    return max(e, vec3(0.0f));
+}
+
+// the split-sum's second factor, fitted (Karis, mobile): how much of the environment a rough surface reflects
+vec3 environmentBRDF(vec3 f0, float roughness, float nDotV)
+{
+    const vec4 c0 = vec4(-1.0f, -0.0275f, -0.572f, 0.022f);
+    const vec4 c1 = vec4(1.0f, 0.0425f, 1.04f, -0.04f);
+    vec4 r = roughness * c0 + c1;
+    float a004 = min(r.x * r.x, exp2(-9.28f * nDotV)) * r.x + r.y;
+    vec2 ab = vec2(-1.04f, 1.04f) * a004 + r.zw;
+    return f0 * ab.x + ab.y;
+}
+
+// the sky reflected by the surface: the cubemap's blurrier levels for rougher surfaces. Below the horizon
+// and down in the streets most of it is hidden by the town: dimmed there
+vec3 skyReflection()
+{
+    vec3 r = transpose(mat3(view)) * reflect(-viewDir, normalEye);
+    float lod = max(pbrRoughness * 7.0f, 0.6f);   // above 0.5: without the sun's disk (it is a light already)
+    vec3 env = skyColor(normalize(vec3(r.x, max(r.y, -0.2f), r.z)), lod);
+    float open = mix(0.25f, 1.0f, smoothstep(-0.1f, 0.5f, r.y));
+    return env * open * environmentBRDF(pbrF0, pbrRoughness, max(dot(normalEye, viewDir), 1e-3f));
 }
 
 void addLights()
 {
     vec3 normalWorld = transpose(mat3(view)) * normalEye;
-    vec3 skyAbove = skyColor(normalize(vec3(normalWorld.x, max(normalWorld.y, 0.0f) + 0.2f, normalWorld.z)), 6.0f);
-    vec3 skyZenith = skyColor(vec3(0.0f, 1.0f, 0.0f), 6.0f);
-    vec3 groundBounce = vec3(0.25f, 0.22f, 0.18f) * dot(skyZenith, vec3(0.3f, 0.5f, 0.2f)) * 2.0f;
-    ambient += SKY_AMBIENT * mix(groundBounce, skyAbove, 0.5f + 0.5f * normalWorld.y);
+    ambient += SKY_AMBIENT * skyIrradiance(normalWorld);
 
     vec3 dirLightEye = normalize((view * vec4(lightDir, 0.0f)).xyz);
     float sunShadow = 1.0f - (1.0f - computeShadow(dirLightEye)) * (1.0f - cloudShadow(worldPos, lightDir));
+    if (sunShadow < 0.99f && dot(normalWorld, lightDir) > 0.0f) sunShadow = max(sunShadow, 0.85f * contactShadow(lightDir, normalWorld));
     addLight(dirLightEye, lightColor, 1.0f, sunShadow, 0.35f);
+    // translucency: a leaf with the sun behind it glows (the light comes through it, scattered), the more
+    // the closer the sun is to the line of sight; leaves deep in the shade of the crown get less of it
+    if (foliage && translucencyEnabled) {
+        float behind = pow(clamp(dot(-viewDir, dirLightEye), 0.0f, 1.0f), 4.0f);
+        float through = clamp(dot(-normalEye, dirLightEye), 0.0f, 1.0f);
+        diffuse += lightColor * (1.6f * behind + 0.35f * through) * (1.0f - 0.75f * sunShadow) * vec3(1.0f, 1.08f, 0.7f);
+    }
 
     if (dot(flashColor, flashColor) > 0.0f) {
         addLight(normalize((view * vec4(flashDirection, 0.0f)).xyz), flashColor, 1.0f, 0.0f, 1.0f);
     }
 
-    for (int i = 0; i < numPointLights; i++) {
-        vec3 lightPosEye = (view * vec4(pointLightPos[i], 1.0f)).xyz;
-        vec3 toLight = lightPosEye - fPosEye;
-        float dist = length(toLight);
-        float att = 1.0f / (constantAtt + linearAtt * dist + quadraticAtt * dist * dist);
-        addLight(toLight / dist, pointLightColor, att, 0.0f, 1.0f);
+    if (clusteredLights && numPointLights > 0) {
+        ivec2 cell = lampCell(worldPos);
+        for (int i = 0; i < cell.y; i++) {
+            vec4 lamp = texelFetch(lampGrid, cell.x + i);
+            vec3 toLight = (view * vec4(lamp.xyz, 1.0f)).xyz - fPosEye;
+            float dist = length(toLight);
+            if (dist < lamp.w) addLight(toLight / dist, pointLightColor, lampAttenuation(dist, lamp.w), 0.0f, 1.0f);
+        }
+    } else {
+        for (int i = 0; i < numPointLights; i++) {
+            vec3 lightPosEye = (view * vec4(pointLightPos[i], 1.0f)).xyz;
+            vec3 toLight = lightPosEye - fPosEye;
+            float dist = length(toLight);
+            float att = 1.0f / (constantAtt + linearAtt * dist + quadraticAtt * dist * dist);
+            addLight(toLight / dist, pointLightColor, att, 0.0f, 1.0f);
+        }
     }
 
     for (int i = 0; i < numFireworkLights; i++) {

@@ -49,7 +49,7 @@ void weatherSurface()
             vec2 slope = rippleSlope(worldPos.xz) * 0.35f * rainAmount * puddle * smoothstep(60.0f, 20.0f, length(fPosEye));
             normalEye = normalize(normalEye - mat3(view) * vec3(slope.x, 0.0f, slope.y));
         }
-        matShininess = mix(shininess, 250.0f, max(wet, puddle));
+        matShininess = mix(matShininess, 250.0f, max(wet, puddle));
         matSpecular = specularStrength * (1.0f + 2.0f * max(wet, puddle));
     }
 
@@ -98,7 +98,7 @@ vec3 reflectedColor(vec3 reflected, float skyLod)
 vec3 wetReflection(vec3 lit)
 {
     if (wet > 0.0f) {
-        float fresnel = 0.04f + 0.96f * pow(1.0f - max(dot(normalEye, viewDir), 0.0f), 5.0f);
+        float fresnel = 0.04f + 0.96f * pow(clamp(1.0f - dot(normalEye, viewDir), 0.0f, 1.0f), 5.0f);
         vec3 reflected = transpose(mat3(view)) * reflect(-viewDir, normalEye);
         float amount = clamp(fresnel, 0.0f, 1.0f) * (0.35f * wet + 0.5f * puddle) + 0.1f * puddle;
         if (amount > 0.01f) lit = mix(lit, 0.8f * reflectedColor(reflected, 1.0f), clamp(amount, 0.0f, 0.8f));

@@ -33,6 +33,12 @@ uniform vec3 flareSource[MAX_FLARES];   // xy = on the screen (0..1), z = meters
 uniform vec3 flareColor[MAX_FLARES];
 
 // photo mode: depth of field, focused on what is in the middle of the screen
+uniform sampler2D lensDirt;
+uniform sampler3D gradeLut;
+uniform int colorGrade;              // 0: none
+uniform float lensDirtStrength;
+uniform float vignette;
+uniform float chromaticAberration;
 uniform bool depthOfField;
 uniform float aperture;
 
@@ -169,8 +175,16 @@ void main()
     }
     float ao = mix(1.0f, texture(ssaoTexture, texCoords).r, ssaoStrength);
     vec3 scene = depthOfField ? depthOfFieldColor(texCoords) : texture(screenTexture, texCoords).rgb;
+    // chromatic aberration: a cheap lens bends red and blue a little differently, more towards the corners
+    vec2 fromCenter = texCoords - 0.5f;
+    if (chromaticAberration > 0.0f && !depthOfField) {
+        vec2 shift = fromCenter * dot(fromCenter, fromCenter) * 4.0f * chromaticAberration / 0.5f;
+        scene.r = texture(screenTexture, texCoords + shift).r;
+        scene.b = texture(screenTexture, texCoords - shift).b;
+    }
+    vec3 bloom = texture(bloomTexture, texCoords).rgb;
     vec3 hdr = scene * ao + lensFlare(texCoords)
-             + bloomStrength * texture(bloomTexture, texCoords).rgb
+             + bloomStrength * bloom * (1.0f + lensDirtStrength * texture(lensDirt, texCoords).r)   // the bloom lights the dirt
              + godRaysStrength * texture(godRaysTexture, texCoords).rgb
              + lightBeamsStrength * texture(lightBeamsTexture, texCoords).rgb;
     float e = exposure;
@@ -179,6 +193,14 @@ void main()
         e = clamp(exposureKey / averageLuminance, exposureLimits.x, exposureLimits.y);
     }
     vec3 color = acesFilm(hdr * e);
+    // the vignette: the corners a little darker, as through a real lens
+    if (vignette > 0.0f) color *= 1.0f - vignette * smoothstep(0.25f, 0.85f, length(fromCenter * vec2(aspect, 1.0f)) / max(aspect, 1.0f) * 1.4f);
+    // the color grade, looked up in display space (where the table was made)
+    if (colorGrade > 0) {
+        vec3 display = pow(clamp(color, 0.0f, 1.0f), vec3(1.0f / 2.2f));
+        display = texture(gradeLut, display * (31.0f / 32.0f) + 0.5f / 32.0f).rgb;
+        color = pow(display, vec3(2.2f));
+    }
     if (gloom > 0.0f) {
         vec3 display = pow(color, vec3(1.0f / 2.2f));
         color = pow(mix(display, gloomGrade(display), gloom), vec3(2.2f));

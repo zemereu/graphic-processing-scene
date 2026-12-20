@@ -31,6 +31,8 @@ namespace gps {
 		void DrawMeshes(const gps::Shader& shaderProgram, const std::vector<bool>& visible);
 
 		std::vector<BoundingBox> GetMeshBounds();
+		// the textures of one mesh (the tessellated lake binds the water's own)
+		const std::vector<Texture>& GetTextures(size_t mesh) const { return meshes[mesh].textures; }
 
 		void BuildMerged(const std::vector<std::pair<const Model3D*, glm::mat4>>& copies, float tile);
 

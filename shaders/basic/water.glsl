@@ -46,7 +46,7 @@ float shoreFoam()
 vec3 waterReflection(vec3 lit)
 {
     // Schlick's Fresnel approximation: more reflection at grazing angles
-    float fresnel = 0.03f + 0.97f * pow(1.0f - max(dot(normalEye, viewDir), 0.0f), 5.0f);
+    float fresnel = 0.03f + 0.97f * pow(clamp(1.0f - dot(normalEye, viewDir), 0.0f, 1.0f), 5.0f);
     vec3 reflected = transpose(mat3(view)) * reflect(-viewDir, normalEye);
     reflected.y = abs(reflected.y);
     vec3 skyReflection = skyColor(reflected, 1.0f);

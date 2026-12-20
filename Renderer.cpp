@@ -10,6 +10,8 @@
 #include "Birds.hpp"
 #include "PostProcess.hpp"
 #include "Fireworks.hpp"
+#include "Atmosphere.hpp"
+#include "Waves.hpp"
 #include "Collision.hpp"
 
 #include <algorithm>
@@ -58,6 +60,10 @@ GLuint resolveFBO = 0, resolveTexture = 0;
 // screen-space reflections read the previous frame: its color (half size) and depth, copied after the resolve
 bool ssrEnabled = true;
 bool parallaxEnabled = true;
+bool specularAAEnabled = true;
+bool contactShadowsEnabled = true;
+bool translucencyEnabled = true;
+bool triplanarEnabled = true;
 static GLuint historyColorFBO = 0, historyColorTexture = 0, historyDepthFBO = 0, historyDepthTexture = 0;
 static bool historyValid = false;
 static glm::mat4 historyViewProj(1.0f);
@@ -363,6 +369,11 @@ void renderObject(gps::Model3D& object, const glm::mat4& objectModel, gps::Shade
     shader.setMat4("model", objectModel);
     setWindSway(shader, object, objectModel);
     shader.setMat3("normalMatrix", glm::mat3(glm::inverseTranspose(view * objectModel)));
+    if (&object == &water && wavesActive()) {   // the lake as tessellated Gerstner waves
+        renderWaves(objectModel);
+        cachedProgram = 0;   // the uniform locations above are read again next time
+        return;
+    }
     if (meshes) object.DrawMeshes(shader, *meshes); else object.Draw(shader);
 }
 
@@ -963,6 +974,7 @@ void renderMinimap() {
     myBasicShader.setFloat("fogDensity", 0.0f);
     myBasicShader.setInt("reflectionsEnabled", 0);
     myBasicShader.setInt("ssrEnabled", 0);
+    myBasicShader.setInt("contactShadowsEnabled", 0);
     myBasicShader.setInt("minimapOutput", 1);   // tone mapped and gamma encoded: ImGui shows it as it is
     passCameraOverride = true;
     passCameraPosition = glm::vec3(0.0f);
@@ -1008,6 +1020,7 @@ static void keepHistory() {
 // one frame: shadow maps -> water reflection -> scene (MSAA) -> resolve -> post-processing -> screen
 void renderFrame() {
     frameTime = (float)glfwGetTime();
+    updateAtmosphere();
     updateNearPlane();
     updateCarLights();
     updateFireworkLights();
@@ -1045,7 +1058,7 @@ void renderFrame() {
     projection = steadyProjection;
     myBasicShader.useShaderProgram();
     myBasicShader.setMat4("projection", projection);
-    if (ssrEnabled) keepHistory();
+    if (ssrEnabled || contactShadowsEnabled) keepHistory();   // SSR and contact shadows read it next frame
     renderPostProcess();
     gpuMark(PASS_TONE_MAP);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -1085,6 +1098,7 @@ void renderReflection() {
     view = cameraView * mirror;
     myBasicShader.useShaderProgram();
     myBasicShader.setInt("ssrEnabled", 0);   // the previous frame is the camera's view, not the mirrored one
+    myBasicShader.setInt("contactShadowsEnabled", 0);
     myBasicShader.setMat4("view", view);
     myBasicShader.setVec4("clipPlane", glm::vec4(0.0f, 1.0f, 0.0f, -(WATER_LEVEL - 0.05f)));
     glEnable(GL_CLIP_DISTANCE0);
@@ -1106,6 +1120,8 @@ void renderReflection() {
     glViewport(0, 0, sceneWidth, sceneHeight);
 }
 
+bool postProcessActive();   // PostProcess.cpp
+
 void bindReflection() {
     myBasicShader.useShaderProgram();
     myBasicShader.setInt("reflectionsEnabled", reflectionsEnabled);
@@ -1114,10 +1130,15 @@ void bindReflection() {
     glBindTexture(GL_TEXTURE_2D, reflectionTexture);
     myBasicShader.setInt("reflectionTexture", REFLECTION_TEXTURE_UNIT);
     bool ssr = ssrEnabled && historyValid;
+    bool contact = contactShadowsEnabled && historyValid && postProcessActive();
     myBasicShader.setInt("ssrEnabled", ssr);
+    myBasicShader.setInt("contactShadowsEnabled", contact);
     myBasicShader.setInt("parallaxEnabled", parallaxEnabled);
+    myBasicShader.setInt("specularAAEnabled", specularAAEnabled);
+    myBasicShader.setInt("translucencyEnabled", translucencyEnabled);
+    myBasicShader.setInt("triplanarEnabled", triplanarEnabled);
     myBasicShader.setInt("debugView", debugView);
-    if (ssr) {
+    if (ssr || contact) {
         glActiveTexture(GL_TEXTURE0 + HISTORY_COLOR_TEXTURE_UNIT);
         glBindTexture(GL_TEXTURE_2D, historyColorTexture);
         glActiveTexture(GL_TEXTURE0 + HISTORY_DEPTH_TEXTURE_UNIT);

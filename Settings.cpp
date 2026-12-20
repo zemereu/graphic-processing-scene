@@ -5,6 +5,8 @@
 #include "Weather.hpp"
 #include "PostProcess.hpp"
 #include "Fireworks.hpp"
+#include "Waves.hpp"
+#include "Atmosphere.hpp"
 #include "Grass.hpp"
 #include "Smoke.hpp"
 #include "Birds.hpp"
@@ -46,12 +48,16 @@ static const std::vector<BoolSetting>& boolSettings() {
         { "small_detail_lod", &smallDetailLodEnabled },
         { "taa", &taaEnabled }, { "motion_blur", &motionBlurEnabled }, { "parallax", &parallaxEnabled },
         { "fireworks", &fireworksEnabled },
+        { "computed_sky", &proceduralSkyEnabled }, { "all_lamps", &clusteredLightsEnabled }, { "translucency", &translucencyEnabled },
+        { "triplanar", &triplanarEnabled }, { "specular_aa", &specularAAEnabled }, { "contact_shadows", &contactShadowsEnabled },
+        { "gtao", &gtaoEnabled }, { "waves", &wavesEnabled }, { "lens_dirt", &lensDirtEnabled }, { "vignette", &vignetteEnabled },
+        { "chromatic_aberration", &chromaticAberrationEnabled },
     };
     return list;
 }
 
 static const std::vector<IntSetting>& intSettings() {
-    static const std::vector<IntSetting> list = { { "view_mode", &viewMode }, { "fog_mode", &fogMode } };
+    static const std::vector<IntSetting> list = { { "view_mode", &viewMode }, { "fog_mode", &fogMode }, { "color_grade", &colorGrade } };
     return list;
 }
 

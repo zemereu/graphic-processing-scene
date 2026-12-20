@@ -33,10 +33,20 @@ extern const char* DEBUG_VIEW_NAMES[DEBUG_VIEWS];
 // temporal antialiasing (the projection moves by a fraction of a pixel each frame, the frames are blended)
 // and camera motion blur (a shutter of MOTION_BLUR_SHUTTER seconds)
 extern bool taaEnabled, motionBlurEnabled;
+extern bool gtaoEnabled;   // the ambient occlusion as GTAO (horizons in slices) instead of hemisphere samples
 extern gps::Shader taaShader, motionBlurShader;
 const float MOTION_BLUR_SHUTTER = 1.0f / 120.0f;
 bool taaActive();
 glm::vec2 taaJitter();
+
+// the finish: a color grade (3D lookup table), vignette, chromatic aberration, dirt on the lens
+enum ColorGrade { GRADE_NONE, GRADE_FILM, GRADE_COLD, GRADE_FADED, COLOR_GRADES };
+extern int colorGrade;
+extern const char* COLOR_GRADE_NAMES[COLOR_GRADES];
+extern bool vignetteEnabled, chromaticAberrationEnabled, lensDirtEnabled;
+const float VIGNETTE_STRENGTH = 0.28f;
+const float CHROMATIC_ABERRATION = 0.0022f;   // of the screen, at the corners
+const float LENS_DIRT_STRENGTH = 2.5f;
 
 void initPostProcess();
 void createPostProcessBuffers(int width, int height);

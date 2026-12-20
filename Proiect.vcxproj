@@ -160,6 +160,8 @@
     <ClCompile Include="Scene.cpp" />
     <ClCompile Include="Shader.cpp" />
     <ClCompile Include="SkyBox.cpp" />
+    <ClCompile Include="Atmosphere.cpp" />
+    <ClCompile Include="Waves.cpp" />
     <ClCompile Include="Fireworks.cpp" />
     <ClCompile Include="Smoke.cpp" />
     <ClCompile Include="Sound.cpp" />
@@ -199,6 +201,8 @@
     <ClInclude Include="Scene.hpp" />
     <ClInclude Include="Shader.hpp" />
     <ClInclude Include="SkyBox.hpp" />
+    <ClInclude Include="Atmosphere.hpp" />
+    <ClInclude Include="Waves.hpp" />
     <ClInclude Include="Fireworks.hpp" />
     <ClInclude Include="Smoke.hpp" />
     <ClInclude Include="Sound.hpp" />

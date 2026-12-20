@@ -131,7 +131,9 @@ static void setGrassUniforms(gps::Shader& shader, int grid, float spacing) {
     shader.setVec3("ambientColor", ambient);
     std::vector<glm::vec3> lamps;
     for (const glm::vec3& base : LAMP_POSITIONS) lamps.push_back(base + glm::vec3(0.0f, LAMP_LIGHT_HEIGHT, 0.0f));
-    shader.setInt("numPointLights", nightMode ? (GLint)lamps.size() : 0);
+    shader.setInt("numPointLights", nightMode ? (GLint)glm::min(lamps.size(), (size_t)16) : 0);
+    bindLampGrid(shader);
+    shader.setInt("translucencyEnabled", translucencyEnabled);
     shader.setVec3s("pointLightPos", (int)lamps.size(), &lamps[0]);
     shader.setVec3("pointLightColor", LAMP_COLOR);
     shader.setInt("shadowsEnabled", shadowsEnabled);

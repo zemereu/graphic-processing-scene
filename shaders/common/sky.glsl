@@ -7,6 +7,7 @@ uniform float nightSkyBrightness;
 uniform vec3 sunDirection;
 uniform vec3 flashDirection;
 uniform vec3 flashColor;
+uniform bool proceduralSky;   // the day sky is computed (Atmosphere.cpp): small, as dark as the hour already
 
 vec3 rotateY(vec3 d, float angle)
 {
@@ -16,7 +17,8 @@ vec3 rotateY(vec3 d, float angle)
 
 vec3 skyColor(vec3 dir, float lod)
 {
-    vec3 day = textureLod(daySky, rotateY(dir, daySkyAngle), lod).rgb;
+    // the computed cubemap is 8 times smaller than the photos: the same blur 3 levels sooner
+    vec3 day = textureLod(daySky, rotateY(dir, daySkyAngle), proceduralSky ? max(lod - 3.0f, 0.0f) : lod).rgb;
     // HDR sun disk where the real sun is
     if (lod < 0.5f) {
         float s = max(dot(dir, sunDirection), 0.0f);
@@ -25,6 +27,7 @@ vec3 skyColor(vec3 dir, float lod)
     }
     vec3 night = textureLod(nightSky, rotateY(dir, nightSkyAngle), lod).rgb * nightSkyBrightness;
     vec3 flash = flashColor * (0.15f + 0.6f * pow(max(dot(dir, flashDirection), 0.0f), 6.0f));
+    if (proceduralSky) return night * (1.0f - daylight) + day + flash;
     return mix(night, day, daylight) + flash;
 }
 

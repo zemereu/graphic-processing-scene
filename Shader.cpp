@@ -144,12 +144,31 @@ namespace gps {
         GLuint program = glCreateProgram();
         glAttachShader(program, vertexShader);
         glAttachShader(program, fragmentShader);
+        // the tessellation stages, when this shader has them
+        GLint tessOk = 1;
+        GLuint tessShaders[2] = { 0, 0 };
+        const std::string* tessFiles[2] = { &tessControlFile, &tessEvaluationFile };
+        const GLenum tessTypes[2] = { GL_TESS_CONTROL_SHADER, GL_TESS_EVALUATION_SHADER };
+        for (int k = 0; k < 2; k++) {
+            if (tessFiles[k]->empty()) continue;
+            std::string t = readShaderFile(*tessFiles[k]);
+            const GLchar* tessString = t.c_str();
+            tessShaders[k] = glCreateShader(tessTypes[k]);
+            glShaderSource(tessShaders[k], 1, &tessString, NULL);
+            glCompileShader(tessShaders[k]);
+            shaderCompileLog(tessShaders[k]);
+            GLint ok = 0;
+            glGetShaderiv(tessShaders[k], GL_COMPILE_STATUS, &ok);
+            tessOk = tessOk && ok;
+            glAttachShader(program, tessShaders[k]);
+        }
         glLinkProgram(program);
         glDeleteShader(vertexShader);
         glDeleteShader(fragmentShader);
+        for (GLuint t : tessShaders) if (t) glDeleteShader(t);
         shaderLinkLog(program);
         glGetProgramiv(program, GL_LINK_STATUS, &linked);
-        if (!vertexOk || !compiled || !linked) {
+        if (!vertexOk || !compiled || !tessOk || !linked) {
             std::cout << "  in " << vertexShaderFileName << " / " << fragmentShaderFileName << std::endl;
             glDeleteProgram(program);
             return 0;
@@ -169,9 +188,16 @@ namespace gps {
         if (std::find(allShaders().begin(), allShaders().end(), this) == allShaders().end()) allShaders().push_back(this);
     }
 
+    void Shader::loadShader(std::string vertexShaderFileName, std::string tessControlFileName,
+                            std::string tessEvaluationFileName, std::string fragmentShaderFileName) {
+        tessControlFile = tessControlFileName;
+        tessEvaluationFile = tessEvaluationFileName;
+        loadShader(vertexShaderFileName, fragmentShaderFileName);
+    }
+
     // the values of every uniform of one program, set again in another (by name): the new program
     // starts where the old one was, with the settings made once at the start too
-    static void copyUniforms(GLuint from, GLuint to) {
+    void Shader::copyUniforms(GLuint from, GLuint to) {
         GLint count = 0;
         glGetProgramiv(from, GL_ACTIVE_UNIFORMS, &count);
         glUseProgram(to);

@@ -9,6 +9,8 @@
 #include "Grass.hpp"
 #include "Smoke.hpp"
 #include "Fireworks.hpp"
+#include "Waves.hpp"
+#include "Atmosphere.hpp"
 #include "Birds.hpp"
 #include "Sound.hpp"
 #include "PostProcess.hpp"
@@ -146,13 +148,36 @@ static void uiScene() {
 }
 
 static void uiEffects() {
-    ImGui::SeparatorText("Effects");
+    ImGui::SeparatorText("Lighting and materials");
+    ImGui::Checkbox("Computed sky", &proceduralSkyEnabled);
+    ImGui::SameLine();
+    ImGui::Checkbox("All street lamps", &clusteredLightsEnabled);
+    ImGui::SameLine();
+    ImGui::Checkbox("Leaves backlit", &translucencyEnabled);
+    ImGui::Checkbox("Parallax", &parallaxEnabled);
+    ImGui::SameLine();
+    ImGui::Checkbox("Triplanar cliffs", &triplanarEnabled);
+    ImGui::SameLine();
+    ImGui::Checkbox("Specular AA", &specularAAEnabled);
+
+    ImGui::SeparatorText("Shadows and occlusion");
     ImGui::Checkbox("Shadows", &shadowsEnabled);
     ImGui::SameLine();
-    ImGui::Checkbox("Shadow cascades", &showShadowMap);
+    ImGui::Checkbox("Soft shadows", &softShadowsEnabled);
     ImGui::SameLine();
-    ImGui::Checkbox("SSAO", &ssaoEnabled);
-    ImGui::Checkbox("Bloom", &bloomEnabled);
+    ImGui::Checkbox("Contact shadows", &contactShadowsEnabled);
+    ImGui::SameLine();
+    ImGui::Checkbox("Shadow cascades", &showShadowMap);
+    ImGui::Checkbox("Ambient occlusion", &ssaoEnabled);
+    if (ssaoEnabled) {
+        ImGui::SameLine();
+        ImGui::Checkbox("GTAO", &gtaoEnabled);
+    }
+
+    ImGui::SeparatorText("Sky and water");
+    ImGui::Checkbox("Clouds", &cloudShadowsEnabled);
+    ImGui::SameLine();
+    ImGui::Checkbox("Volumetric", &volumetricCloudsEnabled);
     ImGui::SameLine();
     ImGui::Checkbox("God rays", &godRaysEnabled);
     ImGui::SameLine();
@@ -161,24 +186,31 @@ static void uiEffects() {
     ImGui::SameLine();
     ImGui::Checkbox("SSR", &ssrEnabled);
     ImGui::SameLine();
-    ImGui::Checkbox("Parallax", &parallaxEnabled);
+    ImGui::Checkbox("Waves", &wavesEnabled);
+
+    ImGui::SeparatorText("Camera and lens");
+    ImGui::Checkbox("Bloom", &bloomEnabled);
     ImGui::SameLine();
-    ImGui::Checkbox("Soft shadows", &softShadowsEnabled);
-    ImGui::Checkbox("Clouds", &cloudShadowsEnabled);
+    ImGui::Checkbox("Lens dirt", &lensDirtEnabled);
     ImGui::SameLine();
-    ImGui::Checkbox("Volumetric", &volumetricCloudsEnabled);
-    ImGui::SameLine();
-    ImGui::Checkbox("Auto exposure", &autoExposureEnabled);
     ImGui::Checkbox("Lens flare", &lensFlareEnabled);
     ImGui::SameLine();
+    ImGui::Checkbox("Auto exposure", &autoExposureEnabled);
     ImGui::Checkbox("Motion blur", &motionBlurEnabled);
     ImGui::SameLine();
+    ImGui::Checkbox("Vignette", &vignetteEnabled);
+    ImGui::SameLine();
+    ImGui::Checkbox("Chromatic aberration", &chromaticAberrationEnabled);
     ImGui::Checkbox("Depth of field", &depthOfFieldEnabled);
     if (depthOfFieldEnabled) {
         ImGui::SameLine();
         ImGui::SetNextItemWidth(90.0f);
         ImGui::SliderFloat("Blur", &aperture, 0.1f, 8.0f, "%.1f", ImGuiSliderFlags_Logarithmic);
     }
+    ImGui::SetNextItemWidth(120.0f);
+    ImGui::Combo("Color grade", &colorGrade, COLOR_GRADE_NAMES, COLOR_GRADES);
+
+    ImGui::SeparatorText("Antialiasing");
     if (ImGui::Checkbox("MSAA 4x", &antialiasingEnabled)) {
         createSceneFramebuffers(sceneWidth, sceneHeight);
     }
@@ -193,6 +225,7 @@ static void uiEffects() {
         ImGui::SetNextItemWidth(80.0f);
         ImGui::SliderFloat("##sharpness", &sharpness, 0.0f, 1.0f, "%.2f");
     }
+    ImGui::Separator();
     ImGui::SetNextItemWidth(170.0f);
     ImGui::Combo("Debug view (F3)", &debugView, DEBUG_VIEW_NAMES, DEBUG_VIEWS);
     if (ImGui::Button("Photo mode (F4)")) togglePhotoMode();

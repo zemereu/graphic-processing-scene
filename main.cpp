@@ -8,6 +8,8 @@
 #include "Grass.hpp"
 #include "Smoke.hpp"
 #include "Fireworks.hpp"
+#include "Atmosphere.hpp"
+#include "Waves.hpp"
 #include "Birds.hpp"
 #include "Sound.hpp"
 #include "Controls.hpp"
@@ -70,6 +72,8 @@ int main(int argc, const char* argv[]) {
     initShadowMap();
     initSkybox();
     glGenVertexArrays(1, &screenVAO);
+    initAtmosphere();   // after the screen VAO: it draws the sky into its cubemap
+    initWaves();
     createSceneFramebuffers(myWindow.getWindowDimensions().width, myWindow.getWindowDimensions().height);
     showLoading(0.96f, "grass");
     initGrass();   // draws the grass map once: needs the models and the shaders

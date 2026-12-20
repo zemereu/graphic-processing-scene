@@ -24,6 +24,14 @@ const glm::vec3 MOON_COLOR(0.10f, 0.12f, 0.20f);
 const glm::vec3 LAMP_COLOR(1.6f, 1.2f, 0.8f);
 const glm::vec3 LAMP_GLOW(1.0f, 0.85f, 0.6f);
 const float LAMP_LIGHT_HEIGHT = 7.3f;
+// every street lamp lights the scene: a grid of the lamps that reach each cell (lamp_grid.glsl)
+extern bool clusteredLightsEnabled;
+const float LAMP_GRID_CELL = 16.0f;   // meters
+const float LAMP_RANGE = 30.0f;       // a street lamp's light ends here
+const float SQUARE_LAMP_RANGE = 75.0f;   // the big lamps of the squares (layout.txt) reach the facades
+const int LAMP_GRID_TEXTURE_UNIT = 15;
+void bindLampGrid(gps::Shader& shader);
+int litLampCount();   // for the info: how many lamps light the scene
 extern std::vector<glm::vec3> LAMP_POSITIONS;
 // floodlights (spot lights) on the Administrative Palace, on at night
 struct SpotLight {

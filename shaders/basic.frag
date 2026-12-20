@@ -30,6 +30,8 @@ uniform bool flatShading;
 #include "common/clouds.glsl"
 
 const float EMISSIVE_INTENSITY = 2.5f;
+uniform bool triplanarEnabled;
+const float TERRAIN_TILE = 12.0f;   // meters per repeat of the terrain's textures (they are mapped from above)
 
 vec3 fPosEye;
 vec3 worldPos;
@@ -38,8 +40,8 @@ vec3 viewDir;
 
 #include "basic/surface.glsl"
 #include "basic/parallax.glsl"
-#include "basic/lighting.glsl"
 #include "basic/ssr.glsl"
+#include "basic/lighting.glsl"
 #include "basic/weather.glsl"
 #include "basic/water.glsl"
 #include "basic/interior.glsl"
@@ -77,6 +79,20 @@ void main()
     if (texSample.a * (1.0f + 0.25f * mipLevel) < 0.5f) {
         discard;
     }
+    // triplanar mapping on the steep slopes of the terrain: mapped from above, the texture stretches down a
+    // cliff; there it is also read from the two sides, each weighted by how much the slope faces that way
+    float steep = 0.0f;
+    if (surfaceMode == 1 && triplanarEnabled) {
+        vec3 n = normalize(transpose(mat3(view)) * normalEye);
+        steep = 1.0f - smoothstep(0.72f, 0.92f, abs(n.y));
+        if (steep > 0.0f) {
+            vec3 w = pow(abs(n), vec3(4.0f));
+            w /= w.x + w.y + w.z;
+            vec4 sides = texture(diffuseTexture, worldPos.zy / TERRAIN_TILE) * w.x + texSample * w.y
+                       + texture(diffuseTexture, worldPos.xy / TERRAIN_TILE) * w.z;
+            texSample = mix(texSample, sides, steep);
+        }
+    }
     if (paint) texSample.rgb *= instanced ? fInstancePaint : paintColor;
     viewDir = normalize(-fPosEye);
 
@@ -86,17 +102,20 @@ void main()
             mapNormal = waveNormal(uv);
         } else {
             mapNormal = texture(normalTexture, uv).xyz * 2.0f - 1.0f;
-            mapNormal.xy *= 1.0f - 0.7f * smoothstep(60.0f, 400.0f, length(fPosEye));
+            mapNormal.xy *= (1.0f - 0.7f * smoothstep(60.0f, 400.0f, length(fPosEye))) * (1.0f - 0.7f * steep);
         }
         normalEye = perturbNormal(normalEye, fPosEye, fTexCoords, normalize(mapNormal));
     }
 
+    matShininess = roughnessToShininess(materialRoughness);
     weatherSurface();
 
     if (glass) {
         matShininess = 300.0f;
         matSpecular = 1.5f;
     }
+    if (surfaceMode == 2) matShininess = 300.0f;
+    preparePBR(texSample.rgb);
 
     addLights();
 
@@ -110,10 +129,11 @@ void main()
     if (interior) texColor = interiorColor(fTexCoords, texColor);
     vec3 specColor = texture(specularTexture, uv).rgb;
     weatherColors(texColor, specColor);
-    vec3 lit = (ambient + diffuse) * texColor;
+    vec3 lit = (ambient + diffuse) * texColor * (1.0f - pbrMetal);
+    if (!glass && surfaceMode != 2) lit += skyReflection() * specColor;
     lit = wetReflection(lit);
     if (glass) {
-        float fresnel = 0.08f + 0.92f * pow(1.0f - max(dot(normalEye, viewDir), 0.0f), 5.0f);
+        float fresnel = 0.08f + 0.92f * pow(clamp(1.0f - dot(normalEye, viewDir), 0.0f, 1.0f), 5.0f);
         vec3 reflected = transpose(mat3(view)) * reflect(-viewDir, normalEye);
         vec3 skyDir = normalize(vec3(reflected.x, abs(reflected.y) * 0.5f + 0.02f, reflected.z));
         vec4 ssr = screenSpaceReflection(worldPos, normalize(reflected));
