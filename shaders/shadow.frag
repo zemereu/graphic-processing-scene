@@ -7,9 +7,12 @@ in vec3 fWorld;
 uniform sampler2D diffuseTexture;
 uniform vec2 fadeRange;
 uniform vec3 fadeCenter;
+uniform bool foliage, evergreen, grass;
+uniform int season;
 
 void main()
 {
+    if (season == 3 && foliage && !evergreen && !grass) discard;   // bare trees in winter cast no leaf shadows
     if (fadeRange.y > 0.0f) {
         ivec2 p = ivec2(gl_FragCoord.xy) & 3;
         int m[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);

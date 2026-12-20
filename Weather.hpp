@@ -19,6 +19,7 @@ const float PRECIPITATION_TIME = 12.0f;   // seconds for the rain to reach full 
 void skipWeatherTransition();             // straight to the end (the settings loaded at start)
 
 extern float wetness;
+float rainbowStrength();   // 0..1, after the rain when the sun comes out
 const float WETTING_TIME = 20.0f;   // seconds
 const float DRYING_TIME = 60.0f;
 

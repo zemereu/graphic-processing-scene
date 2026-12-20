@@ -112,6 +112,10 @@ namespace gps {
 	void Model3D::LoadModel(std::string fileName) {
 		std::string basePath = fileName.substr(0, fileName.find_last_of('/')) + "/";
 		ReadOBJ(fileName, basePath);
+		// the conifers keep their needles in winter (season.glsl): firs, pines and the forest's billboards
+		std::string file = fileName.substr(fileName.find_last_of('/') + 1);
+		bool conifer = has(file, "fir") || has(file, "pine") || has(file, "noble") || file == "trees.obj";
+		for (Mesh& m : meshes) m.evergreen = conifer;
 	}
 
 	void Model3D::LoadModel(std::string fileName, std::string basePath) { ReadOBJ(fileName, basePath); }
@@ -331,6 +335,7 @@ namespace gps {
 			mesh.parallax = src.parallax;
 			mesh.roughness = src.roughness;
 			mesh.foliage = src.foliage;
+			mesh.evergreen = src.evergreen;
 			mesh.metalness = src.metalness;
 			meshes.push_back(mesh);
 		}

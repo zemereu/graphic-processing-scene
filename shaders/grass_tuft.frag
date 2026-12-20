@@ -11,6 +11,7 @@ out vec4 fColor;
 uniform mat4 view;
 uniform sampler2D tuftTexture;
 #include "common/grass_light.glsl"
+#include "common/season.glsl"
 
 void main()
 {
@@ -20,6 +21,6 @@ void main()
     if (alpha < 0.01f) discard;
 
     vec3 light = grassLight(tuftNormal, worldPos);
-    vec3 color = texel.rgb * mix(0.85f, 1.15f, tint) * light * mix(0.55f, 1.0f, along);
+    vec3 color = seasonColor(texel.rgb, worldPos, false) * mix(0.85f, 1.15f, tint) * light * mix(0.55f, 1.0f, along);
     fColor = vec4(applyFog(color, worldPos), alpha);
 }

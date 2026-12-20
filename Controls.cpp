@@ -17,6 +17,27 @@ float cameraSprintFactor = 4.0f;
 bool firstMouse = true;
 double lastX, lastY;
 float yaw = -90.0f, pitch = 0.0f;
+CameraBookmark bookmarks[BOOKMARKS];
+
+void saveBookmark(int index) {
+    bookmarks[index] = { true, myCamera.getPosition(), yaw, pitch };
+    showNotice("Camera kept as bookmark " + std::to_string(index + 1) + " (Shift + " + std::to_string(index + 1) + " to go back)");
+}
+
+void goToBookmark(int index) {
+    if (!bookmarks[index].set) {
+        showNotice("No bookmark " + std::to_string(index + 1) + " yet: Ctrl + " + std::to_string(index + 1) + " keeps one");
+        return;
+    }
+    if (tourActive) stopTour();
+    yaw = bookmarks[index].yaw;
+    pitch = bookmarks[index].pitch;
+    myCamera.setPosition(bookmarks[index].position);
+    myCamera.rotate(pitch, yaw);
+    uploadView();
+    firstMouse = true;
+    showNotice("Bookmark " + std::to_string(index + 1));
+}
 float mouseSensitivity = 0.1f;
 
 const float OBJECT_MOVE_SPEED = 20.0f;   // meters per second
@@ -94,6 +115,10 @@ void keyboardCallback(GLFWwindow* window, int key, int scancode, int action, int
         firstMouse = true;
     }
 
+    if (action == GLFW_PRESS && key >= GLFW_KEY_1 && key <= GLFW_KEY_9 && (mode & (GLFW_MOD_CONTROL | GLFW_MOD_SHIFT))) {
+        if (mode & GLFW_MOD_CONTROL) saveBookmark(key - GLFW_KEY_1); else goToBookmark(key - GLFW_KEY_1);
+        return;
+    }
     if (action == GLFW_PRESS) {
         if (key == GLFW_KEY_1) { viewMode = VIEW_SOLID; applyViewMode(); }
         if (key == GLFW_KEY_2) { viewMode = VIEW_WIREFRAME; applyViewMode(); }

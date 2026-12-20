@@ -161,6 +161,8 @@
     <ClCompile Include="Shader.cpp" />
     <ClCompile Include="SkyBox.cpp" />
     <ClCompile Include="Atmosphere.cpp" />
+    <ClCompile Include="Benchmark.cpp" />
+    <ClCompile Include="SnowTracks.cpp" />
     <ClCompile Include="Waves.cpp" />
     <ClCompile Include="Fireworks.cpp" />
     <ClCompile Include="Smoke.cpp" />
@@ -202,6 +204,8 @@
     <ClInclude Include="Shader.hpp" />
     <ClInclude Include="SkyBox.hpp" />
     <ClInclude Include="Atmosphere.hpp" />
+    <ClInclude Include="Benchmark.hpp" />
+    <ClInclude Include="SnowTracks.hpp" />
     <ClInclude Include="Waves.hpp" />
     <ClInclude Include="Fireworks.hpp" />
     <ClInclude Include="Smoke.hpp" />

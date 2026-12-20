@@ -11,6 +11,8 @@ uniform sampler2D ssaoTexture;
 uniform float bloomStrength;
 uniform float godRaysStrength;
 uniform float ssaoStrength;
+uniform sampler2D giTexture;   // the bounced light (ssgi.frag)
+uniform float giStrength;
 uniform float exposure;
 uniform sampler2D lightBeamsTexture;
 uniform float lightBeamsStrength;
@@ -39,6 +41,13 @@ uniform int colorGrade;              // 0: none
 uniform float lensDirtStrength;
 uniform float vignette;
 uniform float chromaticAberration;
+// heat haze: the air above the power plant's chimneys and, on hot clear afternoons, far away over the
+// ground shimmers; the picture behind is shifted a little, back and forth
+uniform int heatSources;
+uniform vec4 heatSource[4];    // xy on the screen, z the height of the plume on the screen, w meters away
+uniform float heatShimmer;     // 0..1: how hot the day is
+uniform float hazeTime;
+uniform float lensRain;        // 0..1: drops on the lens while it rains (the camera is out in it)
 uniform bool depthOfField;
 uniform float aperture;
 
@@ -111,6 +120,45 @@ float circleOfConfusion(float depth, float focus)
 
 // depth of field: each pixel gathers a disc of neighbours as wide as it is out of focus; a sharp neighbour
 // in front does not bleed into the blur behind it (its own circle is what counts)
+vec2 heatHaze(vec2 uv)
+{
+    vec2 offset = vec2(0.0f);
+    float depth = -1.0f;
+    for (int i = 0; i < heatSources; i++) {
+        vec4 h = heatSource[i];
+        vec2 d = (uv - h.xy) * vec2(aspect, 1.0f);
+        float up = d.y / h.z;
+        if (up < -0.05f || up > 1.0f) continue;
+        float side = abs(d.x) / (h.z * (0.12f + 0.3f * up));
+        if (side >= 1.0f) continue;
+        if (depth < 0.0f) depth = linearDepthAt(uv);
+        if (depth < h.w - 15.0f) continue;   // something nearer than the plume is in front of it
+        float a = (1.0f - side) * (1.0f - up) * smoothstep(-0.05f, 0.08f, up);
+        vec2 wave = vec2(sin(uv.y / h.z * 40.0f - hazeTime * 7.0f + uv.x * 90.0f), cos(uv.y / h.z * 31.0f - hazeTime * 5.0f));
+        offset += wave * a * h.z * 0.012f;
+    }
+    if (heatShimmer > 0.0f) {
+        if (depth < 0.0f) depth = linearDepthAt(uv);
+        float a = heatShimmer * smoothstep(150.0f, 600.0f, depth) * (depth < 0.95f * nearFar.y ? 1.0f : 0.0f);
+        offset += vec2(sin(uv.y * 700.0f + hazeTime * 9.0f), cos(uv.y * 520.0f - hazeTime * 7.0f + uv.x * 60.0f)) * 0.0007f * a;
+    }
+    return offset;
+}
+
+#include "common/raindrops.glsl"
+
+// a point of a regular hexagon (the shape of a six-bladed aperture): ring k of 3, point i of 6k
+vec2 hexPoint(int ring, int i)
+{
+    float side = float(i / ring);              // which of the 6 sides
+    float along = float(i % ring) / float(ring);
+    float a0 = side * 1.0471976f, a1 = a0 + 1.0471976f;
+    vec2 corner0 = vec2(cos(a0), sin(a0)), corner1 = vec2(cos(a1), sin(a1));
+    return mix(corner0, corner1, along) * (float(ring) / 3.0f);
+}
+
+// depth of field with hexagonal bokeh: the blur gathers from a hexagon whose size is the circle of
+// confusion; the bright samples count more, so lamps and glints out of focus become hexagons
 vec3 depthOfFieldColor(vec2 uv)
 {
     float focus = linearDepthAt(vec2(0.5f));
@@ -118,14 +166,18 @@ vec3 depthOfFieldColor(vec2 uv)
     vec3 sum = texture(screenTexture, uv).rgb;
     float weight = 1.0f;
     if (coc < 0.0008f) return sum;
-    float angle = 6.2832f * fract(sin(dot(gl_FragCoord.xy, vec2(12.9898f, 78.233f))) * 43758.5453f);
+    float angle = 0.35f;   // the aperture's turn: the same for every pixel, so the hexagons line up
     mat2 turn = mat2(cos(angle), sin(angle), -sin(angle), cos(angle));
-    for (int k = 0; k < 16; k++) {
-        vec2 at = uv + turn * DISC[k] * coc * vec2(1.0f / aspect, 1.0f);
-        float sampleCoc = circleOfConfusion(linearDepthAt(at), focus);
-        float w = smoothstep(0.0f, coc, sampleCoc + 0.0005f);
-        sum += texture(screenTexture, at).rgb * w;
-        weight += w;
+    for (int ring = 1; ring <= 3; ring++) {
+        for (int i = 0; i < 6 * ring; i++) {
+            vec2 at = uv + turn * hexPoint(ring, i) * coc * vec2(1.0f / aspect, 1.0f);
+            float sampleCoc = circleOfConfusion(linearDepthAt(at), focus);
+            vec3 c = texture(screenTexture, at).rgb;
+            float bright = max(dot(c, vec3(0.2126f, 0.7152f, 0.0722f)) - 1.0f, 0.0f);
+            float w = smoothstep(0.0f, coc, sampleCoc + 0.0005f) * (1.0f + 3.0f * bright);
+            sum += c * w;
+            weight += w;
+        }
     }
     return sum / weight;
 }
@@ -174,24 +226,40 @@ void main()
         return;
     }
     float ao = mix(1.0f, texture(ssaoTexture, texCoords).r, ssaoStrength);
-    vec3 scene = depthOfField ? depthOfFieldColor(texCoords) : texture(screenTexture, texCoords).rgb;
+    vec2 sceneUv = texCoords + heatHaze(texCoords);
+    // drops on the lens: each one a small lens that shows the scene behind it bent (and upside down)
+    float onDrop = 0.0f;
+    if (lensRain > 0.0f) {
+        vec3 drop = raindrops(texCoords * vec2(aspect, 1.0f) * 9.0f, hazeTime, lensRain * 0.55f);
+        if (drop.z > 0.0f) {
+            sceneUv -= drop.xy * 0.035f;
+            onDrop = drop.z;
+        }
+    }
+    vec3 scene = depthOfField ? depthOfFieldColor(sceneUv) : texture(screenTexture, sceneUv).rgb;
     // chromatic aberration: a cheap lens bends red and blue a little differently, more towards the corners
     vec2 fromCenter = texCoords - 0.5f;
     if (chromaticAberration > 0.0f && !depthOfField) {
         vec2 shift = fromCenter * dot(fromCenter, fromCenter) * 4.0f * chromaticAberration / 0.5f;
-        scene.r = texture(screenTexture, texCoords + shift).r;
-        scene.b = texture(screenTexture, texCoords - shift).b;
+        scene.r = texture(screenTexture, sceneUv + shift).r;
+        scene.b = texture(screenTexture, sceneUv - shift).b;
+    }
+    if (onDrop > 0.0f) scene *= mix(0.75f, 1.05f, onDrop);   // the edges of a drop are darker
+    float e = exposure;
+    if (autoExposure) {
+        float averageLuminance = exp(texelFetch(adaptedTexture, ivec2(0), 0).r);
+        e = clamp(exposureKey / averageLuminance, exposureLimits.x, exposureLimits.y);
+    }
+    if (giStrength > 0.0f) {
+        // the bounced light on the surface's own color: the color is guessed from the lit picture (exposed)
+        vec3 albedo = clamp(scene * e * 1.5f, 0.0f, 0.9f);
+        scene += albedo * texture(giTexture, sceneUv).rgb * giStrength;
     }
     vec3 bloom = texture(bloomTexture, texCoords).rgb;
     vec3 hdr = scene * ao + lensFlare(texCoords)
              + bloomStrength * bloom * (1.0f + lensDirtStrength * texture(lensDirt, texCoords).r)   // the bloom lights the dirt
              + godRaysStrength * texture(godRaysTexture, texCoords).rgb
              + lightBeamsStrength * texture(lightBeamsTexture, texCoords).rgb;
-    float e = exposure;
-    if (autoExposure) {
-        float averageLuminance = exp(texelFetch(adaptedTexture, ivec2(0), 0).r);
-        e = clamp(exposureKey / averageLuminance, exposureLimits.x, exposureLimits.y);
-    }
     vec3 color = acesFilm(hdr * e);
     // the vignette: the corners a little darker, as through a real lens
     if (vignette > 0.0f) color *= 1.0f - vignette * smoothstep(0.25f, 0.85f, length(fromCenter * vec2(aspect, 1.0f)) / max(aspect, 1.0f) * 1.4f);

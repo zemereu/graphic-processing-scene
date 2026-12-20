@@ -5,6 +5,7 @@
 #include "Weather.hpp"
 #include "PostProcess.hpp"
 #include "Fireworks.hpp"
+#include "SnowTracks.hpp"
 #include "Waves.hpp"
 #include "Atmosphere.hpp"
 #include "Grass.hpp"
@@ -48,16 +49,17 @@ static const std::vector<BoolSetting>& boolSettings() {
         { "small_detail_lod", &smallDetailLodEnabled },
         { "taa", &taaEnabled }, { "motion_blur", &motionBlurEnabled }, { "parallax", &parallaxEnabled },
         { "fireworks", &fireworksEnabled },
-        { "computed_sky", &proceduralSkyEnabled }, { "all_lamps", &clusteredLightsEnabled }, { "translucency", &translucencyEnabled },
+        { "computed_sky", &proceduralSkyEnabled }, { "all_lamps", &clusteredLightsEnabled }, { "lamp_shadows", &lampShadowsEnabled }, { "translucency", &translucencyEnabled },
         { "triplanar", &triplanarEnabled }, { "specular_aa", &specularAAEnabled }, { "contact_shadows", &contactShadowsEnabled },
-        { "gtao", &gtaoEnabled }, { "waves", &wavesEnabled }, { "lens_dirt", &lensDirtEnabled }, { "vignette", &vignetteEnabled },
-        { "chromatic_aberration", &chromaticAberrationEnabled },
+        { "gtao", &gtaoEnabled }, { "ssgi", &ssgiEnabled }, { "waves", &wavesEnabled }, { "lens_dirt", &lensDirtEnabled }, { "vignette", &vignetteEnabled },
+        { "chromatic_aberration", &chromaticAberrationEnabled }, { "moon_auto", &moonPhaseAuto }, { "snow_tracks", &snowTracksEnabled }, { "lens_rain", &lensRainEnabled }, { "window_rain", &windowRainEnabled },
+        { "caustics", &causticsEnabled }, { "heat_haze", &heatHazeEnabled },
     };
     return list;
 }
 
 static const std::vector<IntSetting>& intSettings() {
-    static const std::vector<IntSetting> list = { { "view_mode", &viewMode }, { "fog_mode", &fogMode }, { "color_grade", &colorGrade } };
+    static const std::vector<IntSetting> list = { { "view_mode", &viewMode }, { "fog_mode", &fogMode }, { "color_grade", &colorGrade }, { "season", &season } };
     return list;
 }
 
@@ -65,7 +67,7 @@ static const std::vector<FloatSetting>& floatSettings() {
     static const std::vector<FloatSetting> list = {
         { "time_of_day", &timeOfDay }, { "fog_density", &fogDensity }, { "winter_filter", &gloomFilter },
         { "wind_speed", &windSpeed }, { "wind_direction", &windDirection }, { "sharpness", &sharpness },
-        { "day_cycle_speed", &dayCycleSpeed },
+        { "day_cycle_speed", &dayCycleSpeed }, { "moon_phase", &moonPhase },
     };
     return list;
 }
@@ -82,6 +84,10 @@ void saveSettings() {
     out << "snow " << (snowEnabled ? 1 : 0) << "\n";
     glm::vec3 p = myCamera.getPosition();
     out << "camera " << p.x << " " << p.y << " " << p.z << " " << yaw << " " << pitch << "\n";
+    for (int i = 0; i < BOOKMARKS; i++) {
+        const CameraBookmark& b = bookmarks[i];
+        if (b.set) out << "bookmark_" << (i + 1) << " " << b.position.x << " " << b.position.y << " " << b.position.z << " " << b.yaw << " " << b.pitch << "\n";
+    }
 }
 
 void loadSettings() {
@@ -120,6 +126,12 @@ void loadSettings() {
     if (snow) setSnow(true);
     skipWeatherTransition();
 
+    for (int i = 0; i < BOOKMARKS; i++) {
+        std::string key = "bookmark_" + std::to_string(i + 1);
+        std::istringstream b(values.count(key) ? values[key] : "");
+        CameraBookmark& mark = bookmarks[i];
+        if (b >> mark.position.x >> mark.position.y >> mark.position.z >> mark.yaw >> mark.pitch) mark.set = true;
+    }
     std::istringstream camera(values.count("camera") ? values["camera"] : "");
     glm::vec3 p;
     float savedYaw, savedPitch;

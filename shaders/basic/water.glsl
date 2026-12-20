@@ -56,3 +56,39 @@ vec3 waterReflection(vec3 lit)
     lit = mix(lit, skyReflection * 0.8f, clamp(fresnel, 0.0f, 0.6f));
     return mix(lit, (ambient + diffuse) * vec3(0.85f, 0.88f, 0.9f), shoreFoam());
 }
+
+// caustics: the sunlight the waves throw back up dances in a net of bright lines on what is just above the
+// water and faces it: the undersides of the bridges, the walls along the river
+uniform bool causticsEnabled;
+const float WATER_SURFACE_OFFSET = 0.5f;   // the water's mesh is half a meter above waterLevel
+
+float causticPattern(vec2 p, float t)
+{
+    vec2 q = p;
+    float c = 0.0f;
+    for (int i = 0; i < 3; i++) {
+        q += vec2(sin(q.y * 1.7f + t * 1.1f + float(i)), cos(q.x * 1.5f - t * 0.9f + float(i) * 1.7f)) * 0.6f;
+        c += 1.0f / (1.0f + 18.0f * abs(sin(q.x * 1.9f) * sin(q.y * 1.9f)));
+    }
+    return pow(c / 3.0f, 2.2f);
+}
+
+vec3 causticLight(vec3 normalWorld)
+{
+    if (!causticsEnabled || surfaceMode == 2 || length(fPosEye) > 120.0f) return vec3(0.0f);
+    float surface = waterLevel + WATER_SURFACE_OFFSET;
+    float height = worldPos.y - surface;
+    if (height < 0.0f || height > 7.0f || normalWorld.y > 0.4f) return vec3(0.0f);
+    // is there water below, in front of this wall, or beside this bridge (the map from above holds the deck)?
+    vec2 front = normalize(normalWorld.xz + vec2(1e-4f)) * 2.0f * (1.0f - max(-normalWorld.y, 0.0f));
+    float ground = 1e9f;
+    vec2 probes[5] = vec2[](front, vec2(12.0f, 0.0f), vec2(-12.0f, 0.0f), vec2(0.0f, 12.0f), vec2(0.0f, -12.0f));
+    for (int i = 0; i < 5; i++) {
+        ground = min(ground, texture(groundMap, (worldPos.xz + probes[i]) / (2.0f * worldHalfSize) + 0.5f).g);
+    }
+    if (ground > waterLevel - 0.2f) return vec3(0.0f);
+    float pattern = causticPattern(worldPos.xz * 0.9f + worldPos.y * 0.6f, time * 1.4f);
+    float sun = max(sunDirection.y, 0.0f);
+    float fade = (1.0f - height / 7.0f) * (1.0f - smoothstep(80.0f, 120.0f, length(fPosEye)));
+    return lightColor * pattern * sun * fade * 2.5f;
+}

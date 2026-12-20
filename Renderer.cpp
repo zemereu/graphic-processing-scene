@@ -64,6 +64,8 @@ bool specularAAEnabled = true;
 bool contactShadowsEnabled = true;
 bool translucencyEnabled = true;
 bool triplanarEnabled = true;
+bool windowRainEnabled = true;
+bool causticsEnabled = true;
 static GLuint historyColorFBO = 0, historyColorTexture = 0, historyDepthFBO = 0, historyDepthTexture = 0;
 static bool historyValid = false;
 static glm::mat4 historyViewProj(1.0f);
@@ -782,6 +784,7 @@ static void queueTown() {
         queueMeshes(cityProps, identity);
         for (const CityProp& prop : cityProps_) {
             if (prop.car < 0) {
+                if (lampShadowPass) continue;   // a lamp's own post would hide its light
                 queueInstance(lampPost, prop.model);
                 queueInstance(lampBulb, prop.model, glm::vec3(1.0f), bulbGlow);
             } else {
@@ -790,6 +793,7 @@ static void queueTown() {
         }
         for (const glm::vec3& base : LAMP_POSITIONS) {
             glm::mat4 lampModel = glm::translate(identity, base);
+            if (lampShadowPass) continue;
             queueInstance(lampPost, lampModel);
             queueInstance(lampBulb, lampModel, glm::vec3(1.0f), bulbGlow);
         }
@@ -1021,12 +1025,14 @@ static void keepHistory() {
 void renderFrame() {
     frameTime = (float)glfwGetTime();
     updateAtmosphere();
+    applySeason();
     updateNearPlane();
     updateCarLights();
     updateFireworkLights();
     gpuMark(PASS_SHADOWS);
     renderShadowMap();
     renderSpotShadowMaps();
+    renderLampShadowMaps();
     renderShadowPreview();
     gpuMark(PASS_REFLECTION);
     renderReflection();
@@ -1137,6 +1143,8 @@ void bindReflection() {
     myBasicShader.setInt("specularAAEnabled", specularAAEnabled);
     myBasicShader.setInt("translucencyEnabled", translucencyEnabled);
     myBasicShader.setInt("triplanarEnabled", triplanarEnabled);
+    myBasicShader.setInt("windowRain", windowRainEnabled);
+    myBasicShader.setInt("causticsEnabled", causticsEnabled);
     myBasicShader.setInt("debugView", debugView);
     if (ssr || contact) {
         glActiveTexture(GL_TEXTURE0 + HISTORY_COLOR_TEXTURE_UNIT);

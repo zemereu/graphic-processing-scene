@@ -3,7 +3,7 @@
 
 const char* GPU_PASS_NAMES[GPU_PASS_COUNT] = {
     "Shadow maps", "Water reflection", "Scene", "Grass", "Sky, birds, smoke, rain", "MSAA resolve",
-    "SSAO", "God rays", "Light beams", "Bloom", "Auto exposure", "TAA", "Motion blur", "Tone mapping", "UI"
+    "SSAO", "SSGI", "God rays", "Light beams", "Bloom", "Auto exposure", "TAA", "Motion blur", "Tone mapping", "UI"
 };
 
 bool profilerEnabled = false;

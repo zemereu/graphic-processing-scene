@@ -1,4 +1,7 @@
 #include "PostProcess.hpp"
+#include "Controls.hpp"
+#include "Scene.hpp"
+#include "Smoke.hpp"
 #include "Renderer.hpp"
 #include "Lighting.hpp"
 #include "Weather.hpp"
@@ -20,6 +23,9 @@ bool lightBeamsDrawn = false;
 GLuint bloomFBO[2] = { 0, 0 }, bloomTexture[2] = { 0, 0 };
 GLuint godRaysFBO = 0, godRaysTexture = 0;
 GLuint ssaoFBO[2] = { 0, 0 }, ssaoTexture[2] = { 0, 0 };
+GLuint ssgiFBO[2] = { 0, 0 }, ssgiTexture[2] = { 0, 0 };
+gps::Shader ssgiShader;
+bool ssgiEnabled = true;
 std::vector<glm::vec3> ssaoKernel;
 
 // temporal antialiasing and motion blur: full resolution, in HDR, before the tone mapping
@@ -128,6 +134,7 @@ void initPostProcess() {
     bloomShader.loadShader("shaders/screen.vert", "shaders/bloom.frag");
     godRaysShader.loadShader("shaders/screen.vert", "shaders/godrays.frag");
     ssaoShader.loadShader("shaders/screen.vert", "shaders/ssao.frag");
+    ssgiShader.loadShader("shaders/screen.vert", "shaders/ssgi.frag");
     volumetricShader.loadShader("shaders/screen.vert", "shaders/volumetric.frag");
     exposureShader.loadShader("shaders/screen.vert", "shaders/exposure.frag");
 
@@ -156,6 +163,7 @@ void createPostProcessBuffers(int width, int height) {
     for (int i = 0; i < 2; i++) {
         createTarget(bloomFBO[i], bloomTexture[i], w, h, GL_RGBA16F);
         createTarget(ssaoFBO[i], ssaoTexture[i], w, h, GL_R8);
+        createTarget(ssgiFBO[i], ssgiTexture[i], w, h, GL_RGBA16F);
     }
     createTarget(godRaysFBO, godRaysTexture, w, h, GL_RGBA16F);
     for (int i = 0; i < 2; i++) createTarget(volumetricFBO[i], volumetricTexture[i], w, h, GL_RGBA16F);
@@ -198,6 +206,7 @@ void deletePostProcessBuffers() {
     for (int i = 0; i < 2; i++) {
         deleteTarget(bloomFBO[i], bloomTexture[i]);
         deleteTarget(ssaoFBO[i], ssaoTexture[i]);
+        deleteTarget(ssgiFBO[i], ssgiTexture[i]);
     }
     deleteTarget(godRaysFBO, godRaysTexture);
     for (int i = 0; i < 2; i++) deleteTarget(volumetricFBO[i], volumetricTexture[i]);
@@ -235,6 +244,27 @@ void renderSSAO() {
     ssaoShader.setInt("mode", 1);
     bindTexture(1, ssaoTexture[0]);
     glBindFramebuffer(GL_FRAMEBUFFER, ssaoFBO[1]);
+    drawFullscreen();
+}
+
+// SSGI: one bounce of the light on the screen (ssgi.frag), half resolution, then blurred
+void renderSSGI() {
+    ssgiShader.useShaderProgram();
+    ssgiShader.setInt("depthTexture", 0);
+    ssgiShader.setInt("colorTexture", 1);
+    ssgiShader.setInt("image", 2);
+    ssgiShader.setMat4("projection", projection);
+    ssgiShader.setMat4("invProjection", glm::inverse(projection));
+    ssgiShader.setFloat("radius", SSGI_RADIUS);
+    ssgiShader.setVec2("texelSize", glm::vec2(1.0f / glm::max(sceneWidth / 2, 1), 1.0f / glm::max(sceneHeight / 2, 1)));
+    bindTexture(0, resolveDepthTexture);
+    bindTexture(1, resolveTexture);
+    ssgiShader.setInt("mode", 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, ssgiFBO[0]);
+    drawFullscreen();
+    ssgiShader.setInt("mode", 1);
+    bindTexture(2, ssgiTexture[0]);
+    glBindFramebuffer(GL_FRAMEBUFFER, ssgiFBO[1]);
     drawFullscreen();
 }
 
@@ -455,6 +485,7 @@ void renderPostProcess() {
 
     bool active = postProcessActive();
     if (active && ssaoEnabled) { gpuMark(PASS_SSAO); renderSSAO(); }
+    if (active && ssgiEnabled) { gpuMark(PASS_SSGI); renderSSGI(); }
     glm::vec2 sunPos(0.5f);
     godRaysIntensity = (active && godRaysEnabled) ? sunOnScreen(sunPos) : 0.0f;
     if (godRaysIntensity > 0.0f) { gpuMark(PASS_GOD_RAYS); renderGodRays(godRaysIntensity, sunPos); }
@@ -517,6 +548,34 @@ static void finishPass(gps::Shader& shader, GLuint source, GLuint target) {
     drawFullscreen();
 }
 
+// the chimneys of the power plant, on the screen, and how hot the day is (clear, the sun high, dry)
+bool heatHazeEnabled = true;
+bool lensRainEnabled = true;
+static void setHeatHaze(gps::Shader& shader, bool on) {
+    glm::vec4 sources[4];
+    int n = 0;
+    glm::mat4 viewProj = projection * view;
+    if (on && heatHazeEnabled && smokeEnabled) {
+        for (const SmokeEmitter& e : SMOKE_EMITTERS) {
+            if (n == 4) break;
+            glm::vec3 world = glm::vec3(placed(powerPlantPlace) * glm::vec4(e.position, 1.0f));
+            glm::vec4 clip = viewProj * glm::vec4(world, 1.0f);
+            if (clip.w <= 1.0f) continue;
+            glm::vec2 uv = glm::vec2(clip) / clip.w * 0.5f + 0.5f;
+            float height = HEAT_PLUME_HEIGHT * projection[1][1] * 0.5f / clip.w;   // of the screen
+            if (uv.x < -0.5f || uv.x > 1.5f || uv.y > 1.2f || height < 0.003f) continue;
+            sources[n++] = glm::vec4(uv, height, clip.w);
+        }
+    }
+    shader.setInt("heatSources", n);
+    for (int i = 0; i < n; i++) shader.setVec4("heatSource[" + std::to_string(i) + "]", sources[i]);
+    glm::vec3 sun = sunDirection(timeOfDay);
+    float hot = glm::smoothstep(0.35f, 0.7f, sun.y) * (1.0f - overcast) * (1.0f - snowCover) * (1.0f - wetness);
+    shader.setFloat("heatShimmer", on && heatHazeEnabled ? hot : 0.0f);
+    shader.setFloat("hazeTime", (float)fmod(glfwGetTime(), 1000.0));
+    shader.setFloat("lensRain", on && lensRainEnabled && rainEnabled && !photoMode ? precipitation : 0.0f);
+}
+
 void renderScreenQuad() {
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
     glDisable(GL_DEPTH_TEST);
@@ -544,6 +603,10 @@ void renderScreenQuad() {
     screenShader.setFloat("bloomStrength", (active && bloomEnabled) ? BLOOM_STRENGTH : 0.0f);
     screenShader.setFloat("godRaysStrength", godRaysIntensity > 0.0f ? GOD_RAYS_STRENGTH : 0.0f);
     screenShader.setFloat("ssaoStrength", (active && ssaoEnabled) ? SSAO_STRENGTH : 0.0f);
+    bindTexture(9, ssgiTexture[1]);
+    glActiveTexture(GL_TEXTURE0);
+    screenShader.setInt("giTexture", 9);
+    screenShader.setFloat("giStrength", (active && ssgiEnabled && debugView == 0) ? SSGI_STRENGTH : 0.0f);
     screenShader.setFloat("exposure", EXPOSURE);
     screenShader.setFloat("fade", screenFade);
     screenShader.setFloat("gloom", gloomFilter);
@@ -568,6 +631,7 @@ void renderScreenQuad() {
     screenShader.setFloat("lensDirtStrength", finish && lensDirtEnabled && bloomEnabled ? LENS_DIRT_STRENGTH : 0.0f);
     screenShader.setFloat("vignette", finish && vignetteEnabled ? VIGNETTE_STRENGTH : 0.0f);
     screenShader.setFloat("chromaticAberration", finish && chromaticAberrationEnabled ? CHROMATIC_ABERRATION : 0.0f);
+    setHeatHaze(screenShader, finish);
     setLensFlares(screenShader);
     drawFullscreen();
     // FXAA, then sharpening, each from one picture into the next and the last one into the window

@@ -16,6 +16,15 @@ const float NIGHT_TIME = 22.0f;
 const float LATITUDE = 45.0f;   // degrees: how high the sun gets at noon (90 - latitude)
 extern float dayFactor;
 extern float daySkyAngle, nightSkyAngle;
+// the moon's phase: 0 new, 0.5 full; it moves on a day for each day of the cycle (auto)
+enum Season { SEASON_SPRING, SEASON_SUMMER, SEASON_AUTUMN, SEASON_WINTER, SEASONS };
+extern int season;
+void applySeason();   // each frame: the shaders get it; a change redraws the cached shadows
+extern float moonPhase;
+extern bool moonPhaseAuto;
+const float LUNAR_MONTH_DAYS = 29.53f;
+glm::vec3 moonDirection();
+float moonIllumination();   // the lit part of the disk, 0..1
 
 extern bool windowsLit, nightMode, floodlightsOn;
 const glm::vec3 SUN_COLOR(1.0f, 0.97f, 0.92f);
@@ -32,6 +41,15 @@ const float SQUARE_LAMP_RANGE = 75.0f;   // the big lamps of the squares (layout
 const int LAMP_GRID_TEXTURE_UNIT = 15;
 void bindLampGrid(gps::Shader& shader);
 int litLampCount();   // for the info: how many lamps light the scene
+// the street lamps' shadows: cube maps for the 4 nearest lamps, in the floodlights' shadow array
+extern bool lampShadowsEnabled;
+extern bool lampShadowPass;   // drawing them: the lamp posts themselves are left out
+const int LAMP_SHADOWS = 4;
+const int LAMP_SHADOW_SIZE = 512;        // a face: a quarter of a 1024 layer
+const int LAMP_SHADOW_LAYERS = LAMP_SHADOWS * 6 / 4;
+const float LAMP_SHADOW_NEAR = 0.3f;
+const float LAMP_SHADOW_DISTANCE = 70.0f;   // lamps farther from the camera have no shadows
+void renderLampShadowMaps();
 extern std::vector<glm::vec3> LAMP_POSITIONS;
 // floodlights (spot lights) on the Administrative Palace, on at night
 struct SpotLight {

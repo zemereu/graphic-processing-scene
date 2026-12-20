@@ -1,0 +1,4 @@
+== 2026-12-20 21:07  1920x1080, quality 2, MSAA TAA FXAA shadows GTAO SSR volumetric-clouds time 16:31
+frames 192 in 4.07141 s: average 47.1582 FPS (21.2052 ms), 1% low 33.6038 FPS, slowest frame 29.7585 ms
+GPU per pass (ms): Shadow maps 0.78525; Water reflection 4.33912; Scene 9.11674; Grass 0.434865; Sky, birds, smoke, rain 1.89827; MSAA resolve 0.257015; SSAO 0.155013; SSGI 0.401292; God rays 0; Light beams 0; Bloom 0.224143; Auto exposure 0.0489598; TAA 0.18136; Motion blur 0; Tone mapping 0.25228; UI 0.00570501;
+

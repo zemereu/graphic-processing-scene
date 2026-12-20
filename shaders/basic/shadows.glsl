@@ -116,3 +116,53 @@ float computeSpotShadow(int i, vec3 worldPos, vec3 lightDirEye)
     }
     return shadow / 9.0f;
 }
+
+// the street lamps' shadows: for the 4 lamps nearest to the camera, a cube of 6 shadow maps (512 x 512)
+// packed 4 to a layer of the floodlights' array, after the floodlights' 4 layers
+#define LAMP_SHADOWS 4
+uniform int numLampShadows;
+uniform vec3 lampShadowPos[LAMP_SHADOWS];
+uniform mat4 lampShadowSpace[LAMP_SHADOWS * 6];
+uniform vec2 lampShadowNearFar;
+
+float lampLinearDepth(float d)
+{
+    float n = lampShadowNearFar.x, f = lampShadowNearFar.y;
+    return 2.0f * n * f / (f + n - (d * 2.0f - 1.0f) * (f - n));
+}
+
+// which of the shadowed lamps this one is (-1: none)
+int lampShadowIndex(vec3 lamp)
+{
+    for (int k = 0; k < numLampShadows; k++) {
+        if (distance(lampShadowPos[k], lamp) < 0.05f) return k;
+    }
+    return -1;
+}
+
+float lampShadow(int k, vec3 lamp, vec3 lightDirEye)
+{
+    vec3 d = worldPos - lamp;
+    vec3 a = abs(d);
+    int face = (a.x >= a.y && a.x >= a.z) ? (d.x > 0.0f ? 0 : 1) : (a.y >= a.z ? (d.y > 0.0f ? 2 : 3) : (d.z > 0.0f ? 4 : 5));
+    int index = k * 6 + face;
+    vec4 p = lampShadowSpace[index] * vec4(worldPos, 1.0f);
+    if (p.w <= 0.0f) return 0.0f;
+    vec3 c = p.xyz / p.w * 0.5f + 0.5f;
+    if (c.z > 1.0f) return 0.0f;
+    int tile = index - (index / 4) * 4;
+    vec2 corner = vec2(float(tile - (tile / 2) * 2), float(tile / 2)) * 0.5f;
+    float layer = float(4 + index / 4);
+    float current = lampLinearDepth(c.z);
+    float bias = 0.04f + 0.15f * (1.0f - max(dot(normalEye, lightDirEye), 0.0f)) + 0.006f * current;
+    vec2 texel = 1.0f / vec2(textureSize(spotShadowMaps, 0).xy);
+    float shadow = 0.0f;
+    for (int x = -1; x <= 1; x++) {
+        for (int y = -1; y <= 1; y++) {
+            vec2 uv = corner + clamp(c.xy * 0.5f + vec2(x, y) * texel, vec2(texel), vec2(0.5f) - texel);
+            float closest = lampLinearDepth(texture(spotShadowMaps, vec3(uv, layer)).r);
+            shadow += (current - bias > closest) ? 1.0f : 0.0f;
+        }
+    }
+    return shadow / 9.0f;
+}

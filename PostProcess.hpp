@@ -21,6 +21,8 @@ const float GOD_RAYS_STRENGTH = 0.4f;
 const int SSAO_SAMPLES = 16;
 const float SSAO_RADIUS = 1.5f;   // meters around each point
 const float SSAO_STRENGTH = 0.85f;
+const float SSGI_RADIUS = 5.0f;     // meters: how far the bounced light comes from
+const float SSGI_STRENGTH = 1.4f;
 
 // the finish: antialiasing after the tone mapping (FXAA, cheaper than MSAA), sharpening (CAS), lens flare;
 // the photo mode's depth of field; the debug views (UI.cpp)
@@ -33,6 +35,7 @@ extern const char* DEBUG_VIEW_NAMES[DEBUG_VIEWS];
 // temporal antialiasing (the projection moves by a fraction of a pixel each frame, the frames are blended)
 // and camera motion blur (a shutter of MOTION_BLUR_SHUTTER seconds)
 extern bool taaEnabled, motionBlurEnabled;
+extern bool ssgiEnabled;   // screen-space global illumination: the light bounced off what is on the screen
 extern bool gtaoEnabled;   // the ambient occlusion as GTAO (horizons in slices) instead of hemisphere samples
 extern gps::Shader taaShader, motionBlurShader;
 const float MOTION_BLUR_SHUTTER = 1.0f / 120.0f;
@@ -47,6 +50,9 @@ extern bool vignetteEnabled, chromaticAberrationEnabled, lensDirtEnabled;
 const float VIGNETTE_STRENGTH = 0.28f;
 const float CHROMATIC_ABERRATION = 0.0022f;   // of the screen, at the corners
 const float LENS_DIRT_STRENGTH = 2.5f;
+extern bool heatHazeEnabled;
+extern bool lensRainEnabled;   // raindrops on the camera's lens while it rains   // the air shimmers above the chimneys and far away on hot days
+const float HEAT_PLUME_HEIGHT = 45.0f;   // meters of shimmering air above a chimney
 
 void initPostProcess();
 void createPostProcessBuffers(int width, int height);

@@ -11,15 +11,15 @@ A brutalist / Soviet-era city and landscape rendered in real time with OpenGL 4.
 
 ## Features
 
-- **Lighting:** physically based shading (GGX / Cook-Torrance, roughness and metalness per material) with directional (sun / moon), point (all ~700 street lamps, through a grid of the lamps that reach each cell) and spot lights (floodlights), light from the whole sky (image-based: spherical harmonics of the sky and its blurred reflections), headlights and taillights of the nearest cars at night, emissive windows with rooms behind them (interior mapping), normal maps, parallax occlusion mapping on the pavers and cobblestones, triplanar mapping on the cliffs, leaves and grass lit through from behind, specular antialiasing, Fresnel reflections and screen-space reflections on glass, water and wet ground
-- **Shadows:** cascaded shadow maps (3 cascades) for the sun / moon with soft shadows (PCSS), contact shadows in screen space, perspective shadow maps for the floodlights, PCF
-- **Sky and time:** a computed sky (Rayleigh and Mie scattering, ozone, a blue hour after the sunset) drawn into a cubemap as the sun moves, the night sky photo with its stars, a sun that moves with the hour, windows that light up group by group in the evening, a time-lapse (a whole day in under a minute)
-- **Weather:** gradual transitions (the clouds close in, then the rain starts), rain and snow as GPU particles, wet surfaces, puddles with rain rings that dry back into the hollows, snow cover, lightning, wind that moves trees, grass, flags, smoke, rain and blown leaves; volumetric clouds (ray marched) that drift with the wind and cast their shadows on the town; three fog modes
+- **Lighting:** physically based shading (GGX / Cook-Torrance, roughness and metalness per material) with directional (sun / moon), point (all ~700 street lamps, through a grid of the lamps that reach each cell, the 4 nearest with cube shadow maps) and spot lights (floodlights), light from the whole sky (image-based: spherical harmonics of the sky and its blurred reflections), headlights and taillights of the nearest cars at night, emissive windows with rooms behind them (interior mapping), normal maps, parallax occlusion mapping on the pavers and cobblestones, triplanar mapping on the cliffs, leaves and grass lit through from behind, specular antialiasing, Fresnel reflections and screen-space reflections on glass, water and wet ground, screen-space global illumination (one bounce of the light on the screen), caustics from the lake on the walls and bridge pillars
+- **Shadows:** cascaded shadow maps (3 cascades) for the sun / moon with soft shadows (PCSS), contact shadows in screen space, perspective shadow maps for the floodlights, cube shadow maps for the nearest street lamps, PCF
+- **Sky and time:** a computed sky (Rayleigh and Mie scattering, ozone, a blue hour after the sunset) drawn into a cubemap as the sun moves, the night sky photo with its stars, a sun that moves with the hour, windows that light up group by group in the evening, a time-lapse (a whole day in under a minute), the moon with its phases (lit from the sun, one day further each cycle) that lights the night by how full it is, four seasons (autumn colors, bare trees and dry grass in winter)
+- **Weather:** gradual transitions (the clouds close in, then the rain starts), rain and snow as GPU particles, wet surfaces, puddles with rain rings that dry back into the hollows, snow cover with the tracks of people and cars, drops running on the lens and on the windows, a rainbow when the sun comes out after the rain, lightning, wind that moves trees, grass, flags, smoke, rain and blown leaves; volumetric clouds (ray marched) that drift with the wind and cast their shadows on the town; three fog modes
 - **Water:** Gerstner waves on a tessellated grid (split by distance), color by depth, foam along the shores, three layers of ripples, planar reflections
-- **Post-processing (HDR):** ambient occlusion (GTAO or SSAO), god rays, volumetric light in the fog, bloom, lens flare, auto exposure, ACES tone mapping, MSAA, TAA or FXAA, camera motion blur, contrast-adaptive sharpening, color grades from 3D lookup tables, vignette, chromatic aberration, dirt on the lens lit by the bloom, depth of field (photo mode), a "Russian winter" color grade, debug views (depth, normals, SSAO, cascades...)
+- **Post-processing (HDR):** ambient occlusion (GTAO or SSAO), god rays, volumetric light in the fog, bloom, lens flare, auto exposure, ACES tone mapping, MSAA, TAA or FXAA, camera motion blur, contrast-adaptive sharpening, color grades from 3D lookup tables, vignette, chromatic aberration, dirt on the lens lit by the bloom, depth of field with hexagonal bokeh (photo mode), heat haze above the power plant on hot days, a "Russian winter" color grade, debug views (depth, normals, SSAO, cascades...)
 - **Scene:** instanced grass, flowers and birds (boids), traffic on a lane graph with traffic lights at the junctions, trolleybuses, pedestrians who wait at the lights and cross the road, fireworks over the palace square at night (bursts that light the town, bangs that arrive late), hierarchical animations (Ferris wheel, revolving restaurant), 3D sound (cars, birds, thunder, fireworks heard from where they are)
 - **Performance:** frustum culling per mesh, occlusion culling with hardware queries (the town in 60 m tiles), a static shadow cache (sun cascades and floodlights), instancing for trees, cars, people and lamps, small-detail culling, level of detail with dithered crossfade, near-to-far sorting, quality presets; each can be switched off in the panel and measured in the built-in GPU profiler
-- **Camera:** first-person camera with collisions; tours: through the town (Catmull-Rom), the landmarks, two flights over the map (north - south, east - west); a photo mode
+- **Camera:** first-person camera with collisions; tours: through the town (Catmull-Rom), the landmarks, two flights over the map (north - south, east - west); 9 saved camera positions; a photo mode; a benchmark (the town tour, average FPS, 1% low and time per pass, written to `benchmark.txt`)
 - **UI:** a menu (Esc) with every setting in tabs and the keys, a small overlay (FPS, profiler), a map with teleport, shaders reloaded without a restart (F5)
 
 ## Controls
@@ -31,6 +31,7 @@ A brutalist / Soviet-era city and landscape rendered in real time with OpenGL 4.
 | Q | quit |
 | M | show / hide the cursor (to click on the map) |
 | H | show / hide the overlay (FPS, profiler) |
+| Ctrl + 1...9, Shift + 1...9 | save the camera position, go back to it |
 | 1 / 2 / 3 | solid / wireframe / points |
 | 4 | flat / smooth shading |
 | N, L | day / night, pause the cycle |
@@ -72,14 +73,14 @@ A ready-to-run Windows build is attached to the [releases](../../releases).
 | `App` | shared state: window, camera, matrices, frame time, main shader; framebuffer helpers |
 | `Scene` | the models, where they stand, the moving landmarks, the town's props and trees |
 | `Traffic` | cars, trolleybuses, traffic lights, pedestrians and crosswalks |
-| `Lighting` | time of day, lights and the street lamp grid, fog, skybox, shadow maps |
+| `Lighting` | time of day, moon and seasons, lights and the street lamp grid, fog, skybox, shadow maps |
 | `Atmosphere` | the computed sky and the sky's light (spherical harmonics) |
 | `Waves` | the lake as tessellated Gerstner waves |
-| `Weather` | rain, snow, wind, lightning |
-| `Grass`, `Smoke`, `Birds`, `Fireworks`, `Sound` | grass and flowers, power plant smoke, flocks, fireworks, 3D sound |
+| `Weather` | rain, snow, wind, lightning, rainbow |
+| `Grass`, `Smoke`, `Birds`, `Fireworks`, `SnowTracks`, `Sound` | grass and flowers, power plant smoke, flocks, fireworks, tracks in the snow, 3D sound |
 | `Renderer` | view modes, culling, level of detail, the draw list, the passes, water reflections |
-| `PostProcess` | GTAO / SSAO, god rays, volumetric light, bloom, exposure, TAA, motion blur, tone mapping, color grade, lens effects, FXAA, sharpening |
-| `Controls`, `Collision`, `Tour`, `UI` | keyboard and mouse, collisions, camera tours, the menu and the overlay |
+| `PostProcess` | GTAO / SSAO, SSGI, god rays, volumetric light, bloom, exposure, TAA, motion blur, tone mapping, color grade, lens effects, FXAA, sharpening |
+| `Controls`, `Collision`, `Tour`, `Benchmark`, `UI` | keyboard and mouse, saved positions, collisions, camera tours, the benchmark, the menu and the overlay |
 | `shaders/` | GLSL 4.1; `basic/` and `common/` are included with `#include` (expanded by `Shader.cpp`) |
 | `tools/` | Python scripts that generate the town, the roads, the details and the textures offline |
 

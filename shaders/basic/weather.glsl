@@ -26,6 +26,21 @@ vec2 rippleSlope(vec2 p)
     return slope;
 }
 
+// tracks in the snow (SnowTracks.cpp): R = when the spot was last stepped on (snowfall time, plus one),
+// G = how much of it was; fresh snow fills them in over a couple of minutes of snowfall
+uniform sampler2D snowTracks;
+uniform bool snowTracksOn;
+uniform float snowfallClock;
+uniform float trackHalfSize;
+
+float snowTrack(vec2 xz)
+{
+    vec2 t = texture(snowTracks, xz / (2.0f * trackHalfSize) + 0.5f).rg;
+    if (t.g < 0.01f) return 0.0f;
+    float age = max(snowfallClock - (t.r / t.g - 1.0f), 0.0f);
+    return clamp(t.g * 1.6f, 0.0f, 1.0f) * exp(-age / 100.0f);
+}
+
 float wet = 0.0f;
 float puddle = 0.0f;
 float snow = 0.0f;
@@ -68,6 +83,10 @@ void weatherSurface()
         }
         else if (groundUse == 2) {
             snow *= mix(0.65f, 0.95f, valueNoise(worldPos.xz * 1.3f));
+        }
+        if (snowTracksOn && snow > 0.0f && length(fPosEye) < 150.0f) {
+            float track = snowTrack(worldPos.xz);
+            snow *= 1.0f - 0.7f * track;   // trodden: thinner, the ground and the slush show through
         }
         normalEye = normalize(mix(normalEye, normalize((view * vec4(0.0f, 1.0f, 0.0f, 0.0f)).xyz), 0.6f * snow));
         matShininess = mix(matShininess, 8.0f, snow);

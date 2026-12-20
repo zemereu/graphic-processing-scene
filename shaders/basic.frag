@@ -45,6 +45,11 @@ vec3 viewDir;
 #include "basic/weather.glsl"
 #include "basic/water.glsl"
 #include "basic/interior.glsl"
+#include "common/raindrops.glsl"
+#include "common/season.glsl"
+uniform bool evergreen;   // conifers: they keep their needles in winter
+uniform bool grass;       // grass props: green, but not leaves
+uniform bool windowRain;
 
 // the debug views drawn here (the screen shader shows them as they are)
 vec3 debugColor(vec3 albedo)
@@ -93,6 +98,10 @@ void main()
             texSample = mix(texSample, sides, steep);
         }
     }
+    if (foliage || surfaceMode == 1) {
+        if (season == 3 && foliage && !evergreen && !grass) discard;   // the leafy trees are bare in winter
+        if (!evergreen) texSample.rgb = seasonColor(texSample.rgb, worldPos, foliage);
+    }
     if (paint) texSample.rgb *= instanced ? fInstancePaint : paintColor;
     viewDir = normalize(-fPosEye);
 
@@ -113,11 +122,25 @@ void main()
     if (glass) {
         matShininess = 300.0f;
         matSpecular = 1.5f;
+        // rain on the windows: drops and runs, bending the reflections; on the walls the rain reaches
+        if (windowRain && (rainAmount > 0.0f || wetness > 0.2f) && length(fPosEye) < 60.0f) {
+            vec3 n = transpose(mat3(view)) * normalEye;
+            if (abs(n.y) < 0.6f) {
+                vec3 across = normalize(cross(vec3(0.0f, 1.0f, 0.0f), n));
+                vec2 p = vec2(dot(worldPos, across), worldPos.y) * 9.0f;
+                vec3 drop = raindrops(p, time, max(rainAmount, 0.5f * wetness) * 0.6f);
+                if (drop.z > 0.0f) {
+                    vec3 bent = across * drop.x + vec3(0.0f, drop.y, 0.0f);
+                    normalEye = normalize(normalEye + mat3(view) * bent * 0.6f);
+                }
+            }
+        }
     }
     if (surfaceMode == 2) matShininess = 300.0f;
     preparePBR(texSample.rgb);
 
     addLights();
+    diffuse += causticLight(transpose(mat3(view)) * normalEye);
 
     vec3 texColor = texSample.rgb;
     if (surfaceMode == 2) texColor = waterBodyColor(texColor);

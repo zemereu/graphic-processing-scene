@@ -9,6 +9,8 @@
 #include "Grass.hpp"
 #include "Smoke.hpp"
 #include "Fireworks.hpp"
+#include "Benchmark.hpp"
+#include "SnowTracks.hpp"
 #include "Waves.hpp"
 #include "Atmosphere.hpp"
 #include "Birds.hpp"
@@ -81,6 +83,17 @@ static void uiTimeOfDay() {
     if (dayMinutes < 1.0f) snprintf(speedLabel, sizeof(speedLabel), "a day in %.0f s", dayMinutes * 60.0f);
     else snprintf(speedLabel, sizeof(speedLabel), "a day in %.1f min", dayMinutes);
     ImGui::SliderFloat("Speed", &dayCycleSpeed, 0.02f, 2.0f, speedLabel, ImGuiSliderFlags_Logarithmic);
+    const char* phaseName = moonPhase < 0.03f || moonPhase > 0.97f ? "new moon" : moonPhase < 0.22f ? "waxing crescent"
+                          : moonPhase < 0.28f ? "first quarter" : moonPhase < 0.47f ? "waxing gibbous"
+                          : moonPhase < 0.53f ? "full moon" : moonPhase < 0.72f ? "waning gibbous"
+                          : moonPhase < 0.78f ? "last quarter" : "waning crescent";
+    static const char* SEASON_NAMES[SEASONS] = { "Spring", "Summer", "Autumn", "Winter" };
+    ImGui::SetNextItemWidth(120.0f);
+    ImGui::Combo("Season", &season, SEASON_NAMES, SEASONS);
+    ImGui::SetNextItemWidth(160.0f);
+    ImGui::SliderFloat("Moon", &moonPhase, 0.0f, 0.999f, phaseName);
+    ImGui::SameLine();
+    ImGui::Checkbox("a day each cycle", &moonPhaseAuto);
 }
 
 static void uiWeather() {
@@ -93,6 +106,11 @@ static void uiWeather() {
     if (ImGui::Checkbox("Snow", &snow)) setSnow(snow);
     ImGui::SameLine();
     ImGui::Checkbox("Lightning", &lightningEnabled);
+    ImGui::Checkbox("Tracks in the snow", &snowTracksEnabled);
+    ImGui::SameLine();
+    ImGui::Checkbox("Drops on the lens", &lensRainEnabled);
+    ImGui::SameLine();
+    ImGui::Checkbox("On the windows", &windowRainEnabled);
     if (ImGui::SliderFloat("Fog density", &fogDensity, 0.0003f, 0.008f, "%.4f", ImGuiSliderFlags_Logarithmic)) {
         fogEnabled = true;
         applyFog();
@@ -136,6 +154,7 @@ static void uiScene() {
     ImGui::Checkbox("Smoke", &smokeEnabled);
     ImGui::SameLine();
     ImGui::Checkbox("Fireworks", &fireworksEnabled);
+    ImGui::SameLine();
     ImGui::Checkbox("Grass", &grassEnabled);
     ImGui::SameLine();
     ImGui::Checkbox("Leaves", &leavesEnabled);
@@ -152,8 +171,11 @@ static void uiEffects() {
     ImGui::Checkbox("Computed sky", &proceduralSkyEnabled);
     ImGui::SameLine();
     ImGui::Checkbox("All street lamps", &clusteredLightsEnabled);
+    ImGui::Checkbox("Street lamp shadows", &lampShadowsEnabled);
     ImGui::SameLine();
     ImGui::Checkbox("Leaves backlit", &translucencyEnabled);
+    ImGui::SameLine();
+    ImGui::Checkbox("Caustics", &causticsEnabled);
     ImGui::Checkbox("Parallax", &parallaxEnabled);
     ImGui::SameLine();
     ImGui::Checkbox("Triplanar cliffs", &triplanarEnabled);
@@ -173,6 +195,7 @@ static void uiEffects() {
         ImGui::SameLine();
         ImGui::Checkbox("GTAO", &gtaoEnabled);
     }
+    ImGui::Checkbox("SSGI (bounced light)", &ssgiEnabled);
 
     ImGui::SeparatorText("Sky and water");
     ImGui::Checkbox("Clouds", &cloudShadowsEnabled);
@@ -199,6 +222,8 @@ static void uiEffects() {
     ImGui::Checkbox("Motion blur", &motionBlurEnabled);
     ImGui::SameLine();
     ImGui::Checkbox("Vignette", &vignetteEnabled);
+    ImGui::SameLine();
+    ImGui::Checkbox("Heat haze", &heatHazeEnabled);
     ImGui::SameLine();
     ImGui::Checkbox("Chromatic aberration", &chromaticAberrationEnabled);
     ImGui::Checkbox("Depth of field", &depthOfFieldEnabled);
@@ -235,6 +260,24 @@ static void uiEffects() {
         forgetSentUniforms();
         invalidateShadowCache();
         showNotice(failed ? std::to_string(failed) + " shader(s) failed to compile: kept the old ones" : std::string("Shaders reloaded"));
+    }
+}
+
+static void uiBookmarks() {
+    ImGui::SeparatorText("Camera bookmarks (Ctrl + 1..9 keep, Shift + 1..9 go)");
+    for (int i = 0; i < BOOKMARKS; i++) {
+        ImGui::PushID(i);
+        if (i % 3 != 0) ImGui::SameLine();
+        if (bookmarks[i].set) {
+            if (ImGui::Button((std::to_string(i + 1) + " Go").c_str(), ImVec2(60.0f, 0.0f))) goToBookmark(i);
+        } else {
+            ImGui::BeginDisabled();
+            ImGui::Button((std::to_string(i + 1) + " -").c_str(), ImVec2(60.0f, 0.0f));
+            ImGui::EndDisabled();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Keep", ImVec2(50.0f, 0.0f))) saveBookmark(i);
+        ImGui::PopID();
     }
 }
 
@@ -289,6 +332,7 @@ static void uiKeyMap() {
             keyRow("Y", "Start / stop landmarks tour");
             keyRow("U", "Start / stop the flight north - south");
             keyRow("I", "Start / stop the flight east - west");
+            keyRow("Ctrl / Shift + 1..9", "Keep a camera bookmark / go to it");
             keyRow("H", "Hide / show the info overlay");
             keyRow("Esc", "Menu: options, keys");
             keyRow("Q", "Quit");
@@ -428,6 +472,12 @@ static void uiMenu() {
         if (menuButton("Resume")) toggleMenu();
         if (menuButton("Options")) menuPage = 1;
         if (menuButton("Keys")) menuPage = 2;
+        if (benchmarkRunning) {
+            if (menuButton("Stop benchmark")) { stopTour(); toggleMenu(); }
+        } else if (menuButton("Benchmark")) {
+            toggleMenu();
+            startBenchmark();
+        }
         if (menuButton("Quit")) glfwSetWindowShouldClose(myWindow.getWindow(), GL_TRUE);
         ImGui::SetWindowFontScale(1.0f);
         ImGui::End();
@@ -459,6 +509,7 @@ static void uiMenu() {
             ImGui::BeginChild("s");
             uiScene();
             uiTours();
+            uiBookmarks();
             ImGui::EndChild();
             ImGui::EndTabItem();
         }
@@ -482,7 +533,7 @@ void renderUI() {
     ImGui_ImplGlfw_NewFrame();
     ImGui::NewFrame();
 
-    if (!showUI) profilerEnabled = false;
+    if (!showUI && !benchmarkRunning) profilerEnabled = false;
     if (showUI && !menuOpen) {   // a small overlay: the settings are in the menu (Esc)
         ImGui::SetNextWindowPos(ImVec2(10.0f, 10.0f), ImGuiCond_Always);
         ImGui::SetNextWindowBgAlpha(0.6f);
@@ -497,6 +548,29 @@ void renderUI() {
     }
     if (showShadowMap && shadowsEnabled && !menuOpen) uiShadowCascades();
     if (menuOpen) uiMenu();
+    if (benchmarkResult.ready && !menuOpen) {   // the benchmark's result, until closed
+        const BenchmarkResult& r = benchmarkResult;
+        ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+        bool open = true;
+        ImGui::Begin("Benchmark", &open, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings);
+        ImGui::Text("%d frames in %.1f s", r.frames, r.seconds);
+        ImGui::Text("Average  %.1f FPS  (%.2f ms)", r.averageFps, r.averageMs);
+        ImGui::Text("1%% low   %.1f FPS", r.lowFps);
+        ImGui::Text("Slowest  %.1f ms", r.worstMs);
+        ImGui::TextDisabled("%s", r.summary.c_str());
+        if (ImGui::BeginTable("passes", 2, ImGuiTableFlags_SizingFixedFit)) {
+            for (int p = 0; p < GPU_PASS_COUNT; p++) {
+                if (r.passMs[p] < 0.005f) continue;
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(GPU_PASS_NAMES[p]);
+                ImGui::TableNextColumn(); ImGui::Text("%.2f ms", r.passMs[p]);
+            }
+            ImGui::EndTable();
+        }
+        ImGui::TextDisabled("Added to benchmark.txt");
+        ImGui::End();
+        if (!open) benchmarkResult.ready = false;
+    }
     uiMinimap();
     if (lastScreenshotTime > noticeTime) showNotice("Saved " + lastScreenshot);
     if (photoMode && glfwGetTime() - noticeTime > 2.5) {

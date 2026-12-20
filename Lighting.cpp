@@ -1,6 +1,8 @@
 #include "Lighting.hpp"
+#include <algorithm>
 #include "Atmosphere.hpp"
 #include "Scene.hpp"
+#include "SnowTracks.hpp"
 #include "Renderer.hpp"
 #include "Weather.hpp"
 #include "stb_image.h"
@@ -78,22 +80,57 @@ glm::vec3 sunDirection(float hours) {
     return glm::vec3(sin(latitude) * cos(hourAngle), cos(latitude) * cos(hourAngle), sin(hourAngle));
 }
 
+// the moon: the sun's path, behind it by the phase (new moon: with the sun; full: opposite, up all night).
+// It lights the night as much as it is lit, and only while it is above the horizon
+int season = SEASON_SUMMER;
+static int seasonShadows = SEASON_SUMMER;
+
+// the season for the shaders that draw green things and leaves (and their shadows: the cache is redrawn)
+void applySeason() {
+    season = glm::clamp(season, 0, SEASONS - 1);
+    for (gps::Shader* shader : { &myBasicShader, &depthMapShader }) {
+        shader->useShaderProgram();
+        shader->setInt("season", season);
+    }
+    if (season != seasonShadows) {
+        seasonShadows = season;
+        invalidateShadowCache();
+    }
+}
+
+float moonPhase = 0.5f;
+bool moonPhaseAuto = true;
+
+glm::vec3 moonDirection() {
+    return sunDirection(timeOfDay - moonPhase * 24.0f);
+}
+
+float moonIllumination() {
+    return 0.5f * (1.0f - cos(glm::two_pi<float>() * moonPhase));
+}
+
 void updateDayCycle() {
     if (dayCycleRunning) {
+        float before = timeOfDay;
         timeOfDay = fmod(timeOfDay + dayCycleSpeed * deltaTime, 24.0f);
+        if (moonPhaseAuto && timeOfDay < before) moonPhase = fmod(moonPhase + 1.0f / LUNAR_MONTH_DAYS, 1.0f);   // a new day
     }
+    moonPhase -= floor(moonPhase);   // also one read from settings.ini
     glm::vec3 sun = sunDirection(timeOfDay);
-    glm::vec3 moon = -sun;
+    glm::vec3 moon = moonDirection();
 
     dayFactor = glm::smoothstep(-0.15f, 0.05f, sun.y);
 
-    lightDir = sun.y > 0.0f ? sun : moon;
+    // at night the moon, as lit as its phase and dimming as it sets; a little starlight stays
+    float moonUp = glm::smoothstep(-0.03f, 0.12f, moon.y);
+    glm::vec3 moonLight = MOON_COLOR * (0.12f + 0.88f * moonIllumination() * moonUp);
+    lightDir = sun.y > 0.0f ? sun : glm::normalize(glm::vec3(moon.x, glm::max(moon.y, 0.25f), moon.z));
     float sunStrength = glm::smoothstep(-0.05f, 0.25f, sun.y);
     glm::vec3 sunColor = glm::mix(SUNSET_COLOR, SUN_COLOR, glm::smoothstep(0.0f, 0.45f, sun.y));
-    lightColor = glm::mix(MOON_COLOR, sunColor, sunStrength);
+    lightColor = glm::mix(moonLight, sunColor, sunStrength);
 
     daySkyAngle = atan2(sun.x, sun.z);   // the glow in the sky photos follows the real sun / moon
-    nightSkyAngle = atan2(moon.x, moon.z);
+    nightSkyAngle = atan2(-sun.x, -sun.z);   // the stars turn with the hour
 
     myBasicShader.useShaderProgram();
     myBasicShader.setVec3("lightDir", lightDir);
@@ -120,6 +157,7 @@ static GLuint lampGridBuffer = 0, lampGridTexture = 0;
 static glm::vec2 lampGridOrigin(0.0f);
 static glm::ivec2 lampGridSize(0);
 static int lampCount = 0;
+static std::vector<glm::vec3> allLamps;   // every lamp's light (for the shadows of the nearest)
 
 static void buildLampGrid() {
     std::vector<glm::vec3> lamps;
@@ -136,6 +174,7 @@ static void buildLampGrid() {
         }
     }
     lampCount = (int)lamps.size();
+    allLamps = lamps;
     glm::vec2 low(1e9f), high(-1e9f);
     for (const glm::vec3& l : lamps) {
         low = glm::min(low, glm::vec2(l.x, l.z) - SQUARE_LAMP_RANGE);
@@ -235,6 +274,8 @@ void setSkyUniforms(gps::Shader& shader) {
     shader.setInt("proceduralSky", proceduralSkyEnabled);
     shader.setFloat("daySkyAngle", proceduralSkyEnabled ? 0.0f : daySkyAngle);   // the computed sky is already where the sun is
     shader.setFloat("nightSkyAngle", nightSkyAngle);
+    shader.setVec3("moonDirection", moonDirection());
+    shader.setFloat("moonLit", moonIllumination());
     shader.setVec3("sunDirection", sunDirection(timeOfDay));
     shader.setVec3("flashDirection", flashDirection);
     shader.setVec3("flashColor", flashColor);
@@ -250,6 +291,7 @@ void bindSkyTexture() {
     setSkyUniforms(myBasicShader);
     setSkyLightUniforms(myBasicShader);
     bindLampGrid(myBasicShader);
+    bindSnowTracks();
 }
 
 void renderSkybox() {
@@ -260,6 +302,7 @@ void renderSkybox() {
     skyboxShader.setVec2("cloudOffset", cloudOffset);
     skyboxShader.setFloat("cloudCover", cloudCover());
     skyboxShader.setFloat("cloudOvercast", overcast);
+    skyboxShader.setFloat("rainbow", rainbowStrength());
     skyboxShader.setInt("volumetricClouds", volumetricCloudsEnabled && !reflectionPass);   // the reflection: flat, cheaper
     daySky.Draw(skyboxShader, view, projection);
     applyViewMode();
@@ -369,8 +412,9 @@ void initShadowMap() {
 
     glGenTextures(1, &spotShadowTexture);
     glBindTexture(GL_TEXTURE_2D_ARRAY, spotShadowTexture);
-    glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_DEPTH_COMPONENT24, SPOT_SHADOW_MAP_SIZE, SPOT_SHADOW_MAP_SIZE, 4, 0,
-                 GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+    // 4 layers for the floodlights, then the street lamps' cube faces, 4 to a layer (LAMP_SHADOW_LAYERS)
+    glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_DEPTH_COMPONENT24, SPOT_SHADOW_MAP_SIZE, SPOT_SHADOW_MAP_SIZE,
+                 4 + LAMP_SHADOW_LAYERS, 0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
     glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
@@ -517,6 +561,102 @@ void renderSpotShadowMaps() {
     glViewport(0, 0, sceneWidth, sceneHeight);
 }
 
+// the street lamps' shadows: the 4 lamps nearest to the camera each get a cube of 6 shadow maps (512 x 512,
+// 4 to a layer of the floodlights' array). A lamp that becomes one of the 4 is drawn at once; besides, one
+// lamp a frame is drawn again, so the people and cars moving under them move their shadows too
+bool lampShadowsEnabled = true;
+static glm::vec3 lampShadowSlots[LAMP_SHADOWS];
+static bool lampSlotUsed[LAMP_SHADOWS] = {};
+static glm::mat4 lampShadowMatrices[LAMP_SHADOWS * 6];
+static int lampShadowRoundRobin = 0;
+bool lampShadowPass = false;
+
+static void renderLampCube(int slot) {
+    const glm::vec3 axes[6] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } };
+    glm::mat4 projection = glm::perspective(glm::radians(90.0f), 1.0f, LAMP_SHADOW_NEAR, SQUARE_LAMP_RANGE);
+    glm::vec3 light = lampShadowSlots[slot];
+    passCameraOverride = true;
+    passCameraPosition = light;
+    for (int face = 0; face < 6; face++) {
+        glm::vec3 up = fabs(axes[face].y) > 0.5f ? glm::vec3(0.0f, 0.0f, 1.0f) : glm::vec3(0.0f, 1.0f, 0.0f);
+        int index = slot * 6 + face;
+        lampShadowMatrices[index] = projection * glm::lookAt(light, light + axes[face], up);
+        int tile = index % 4, layer = 4 + index / 4;
+        int x = (tile % 2) * LAMP_SHADOW_SIZE, y = (tile / 2) * LAMP_SHADOW_SIZE;
+        glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, spotShadowTexture, 0, layer);
+        glViewport(x, y, LAMP_SHADOW_SIZE, LAMP_SHADOW_SIZE);
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(x, y, LAMP_SHADOW_SIZE, LAMP_SHADOW_SIZE);
+        glClear(GL_DEPTH_BUFFER_BIT);
+        glDisable(GL_SCISSOR_TEST);
+        depthMapShader.useShaderProgram();
+        depthMapShader.setMat4("lightSpaceTrMatrix", lampShadowMatrices[index]);
+        depthPassMatrix = lampShadowMatrices[index];
+        renderSceneObjects();
+    }
+    passCameraOverride = false;
+}
+
+void renderLampShadowMaps() {
+    bool on = shadowsEnabled && lampShadowsEnabled && nightMode && clusteredLightsEnabled && !allLamps.empty();
+    if (!on) {
+        for (bool& used : lampSlotUsed) used = false;
+        return;
+    }
+    // the nearest lamps (within reach of the camera)
+    glm::vec3 eye = cameraPosition();
+    std::vector<std::pair<float, int>> near;
+    for (int i = 0; i < (int)allLamps.size(); i++) {
+        float d = glm::distance(eye, allLamps[i]);
+        if (d < LAMP_SHADOW_DISTANCE) near.push_back({ d, i });
+    }
+    std::sort(near.begin(), near.end());
+    if (near.size() > LAMP_SHADOWS) near.resize(LAMP_SHADOWS);
+    bool keep[LAMP_SHADOWS] = {};
+    std::vector<glm::vec3> fresh;
+    for (const auto& n : near) {
+        bool found = false;
+        for (int s = 0; s < LAMP_SHADOWS; s++) {
+            if (lampSlotUsed[s] && glm::distance(lampShadowSlots[s], allLamps[n.second]) < 0.01f) { keep[s] = true; found = true; }
+        }
+        if (!found) fresh.push_back(allLamps[n.second]);
+    }
+    for (int s = 0; s < LAMP_SHADOWS; s++) if (!keep[s]) lampSlotUsed[s] = false;
+
+    depthMapShader.useShaderProgram();
+    glBindFramebuffer(GL_FRAMEBUFFER, spotShadowFBO);
+    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+    depthPass = true;
+    spotShadowPass = true;
+    lampShadowPass = true;
+    bool drawn = false;
+    for (const glm::vec3& lamp : fresh) {   // the new ones, now
+        for (int s = 0; s < LAMP_SHADOWS; s++) {
+            if (lampSlotUsed[s]) continue;
+            lampShadowSlots[s] = lamp;
+            lampSlotUsed[s] = true;
+            renderLampCube(s);
+            drawn = true;
+            break;
+        }
+    }
+    if (!drawn) {   // one of the others, again
+        for (int k = 0; k < LAMP_SHADOWS; k++) {
+            int s = (lampShadowRoundRobin + k) % LAMP_SHADOWS;
+            if (!lampSlotUsed[s]) continue;
+            renderLampCube(s);
+            lampShadowRoundRobin = s + 1;
+            break;
+        }
+    }
+    lampShadowPass = false;
+    spotShadowPass = false;
+    depthPass = false;
+    applyViewMode();
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, sceneWidth, sceneHeight);
+}
+
 // the shadow maps (sun / moon cascades and floodlights) for the main shader
 void bindShadowMaps() {
     myBasicShader.useShaderProgram();
@@ -537,6 +677,14 @@ void bindShadowMaps() {
     glActiveTexture(GL_TEXTURE0 + SPOT_SHADOW_TEXTURE_UNIT);
     glBindTexture(GL_TEXTURE_2D_ARRAY, spotShadowTexture);
     myBasicShader.setInt("spotShadowMaps", SPOT_SHADOW_TEXTURE_UNIT);
+    glm::vec3 slots[LAMP_SHADOWS];
+    int used = 0;
+    for (int s = 0; s < LAMP_SHADOWS; s++) slots[s] = lampSlotUsed[s] ? lampShadowSlots[s] : glm::vec3(1e9f);
+    for (bool u : lampSlotUsed) used += u ? 1 : 0;
+    myBasicShader.setInt("numLampShadows", used > 0 ? LAMP_SHADOWS : 0);
+    myBasicShader.setVec3s("lampShadowPos", LAMP_SHADOWS, slots);
+    myBasicShader.setMat4s("lampShadowSpace", LAMP_SHADOWS * 6, lampShadowMatrices);
+    myBasicShader.setVec2("lampShadowNearFar", glm::vec2(LAMP_SHADOW_NEAR, SQUARE_LAMP_RANGE));
     glActiveTexture(GL_TEXTURE0);
 }
 

@@ -10,6 +10,8 @@
 #include "Fireworks.hpp"
 #include "Atmosphere.hpp"
 #include "Waves.hpp"
+#include "Benchmark.hpp"
+#include "SnowTracks.hpp"
 #include "Birds.hpp"
 #include "Sound.hpp"
 #include "Controls.hpp"
@@ -68,6 +70,7 @@ int main(int argc, const char* argv[]) {
     initLeaves();
     initSmoke();
     initFireworks();
+    initSnowTracks();
     initBirds();
     initShadowMap();
     initSkybox();
@@ -96,6 +99,7 @@ int main(int argc, const char* argv[]) {
 
         processMovement();
         updateTour();
+        updateBenchmark();
         processObjectTransform();
         if (!photoMode) {   // photo mode stops the scene (the wind and the water still move)
             updateAnimations();
@@ -104,6 +108,7 @@ int main(int argc, const char* argv[]) {
             updateBirds();
             updatePedestrians();
             updateFireworks();
+            updateSnowTracks();
         }
         updateWeather();
         updateSound();

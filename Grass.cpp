@@ -134,6 +134,7 @@ static void setGrassUniforms(gps::Shader& shader, int grid, float spacing) {
     shader.setInt("numPointLights", nightMode ? (GLint)glm::min(lamps.size(), (size_t)16) : 0);
     bindLampGrid(shader);
     shader.setInt("translucencyEnabled", translucencyEnabled);
+    shader.setInt("season", season);
     shader.setVec3s("pointLightPos", (int)lamps.size(), &lamps[0]);
     shader.setVec3("pointLightColor", LAMP_COLOR);
     shader.setInt("shadowsEnabled", shadowsEnabled);

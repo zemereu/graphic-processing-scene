@@ -1,0 +1,7 @@
+# one line per text of neon.png (rows of 128 px): its width in pixels
+583 SATU_MARE
+403 ГЕНЕКС
+951 ОТЕЛЬ_ПАНОРАМА
+547 ROMANIȚA
+721 СЛАВА_ТРУДУ
+504 ТЕЛЕФОН

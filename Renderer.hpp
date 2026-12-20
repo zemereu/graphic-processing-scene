@@ -65,7 +65,9 @@ extern bool parallaxEnabled;
 extern bool specularAAEnabled;
 extern bool contactShadowsEnabled;
 extern bool translucencyEnabled;
-extern bool triplanarEnabled;   // the terrain's cliffs textured from the sides too   // leaves and grass with the sun behind them   // short sun shadows from the previous frame's depth   // highlights widened where the normal changes faster than a pixel   // parallax occlusion mapping on the pavers and cobblestones
+extern bool triplanarEnabled;
+extern bool windowRainEnabled;
+extern bool causticsEnabled;   // light thrown up by the waves under the bridges   // drops and runs on the windows in the rain   // the terrain's cliffs textured from the sides too   // leaves and grass with the sun behind them   // short sun shadows from the previous frame's depth   // highlights widened where the normal changes faster than a pixel   // parallax occlusion mapping on the pavers and cobblestones
 extern bool reflectionPass;
 const float WATER_LEVEL = -2.0f;
 const int REFLECTION_TEXTURE_UNIT = 9;

@@ -175,7 +175,11 @@ void addLights()
             vec4 lamp = texelFetch(lampGrid, cell.x + i);
             vec3 toLight = (view * vec4(lamp.xyz, 1.0f)).xyz - fPosEye;
             float dist = length(toLight);
-            if (dist < lamp.w) addLight(toLight / dist, pointLightColor, lampAttenuation(dist, lamp.w), 0.0f, 1.0f);
+            if (dist < lamp.w) {
+                int k = lampShadowIndex(lamp.xyz);
+                float shadow = k >= 0 ? lampShadow(k, lamp.xyz, toLight / dist) : 0.0f;
+                addLight(toLight / dist, pointLightColor, lampAttenuation(dist, lamp.w), shadow, 1.0f);
+            }
         }
     } else {
         for (int i = 0; i < numPointLights; i++) {

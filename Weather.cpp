@@ -124,6 +124,13 @@ float flashIntensity(float t) {
     return t < 1.5f ? f : 0.0f;
 }
 
+// a rainbow: after the rain, while the drops are still in the air (the ground still wet) and the sky has
+// opened again to let the sun through
+float rainbowStrength() {
+    if (rainEnabled || snowEnabled) return 0.0f;
+    return glm::smoothstep(0.1f, 0.45f, wetness) * (1.0f - glm::smoothstep(0.35f, 0.75f, overcast));
+}
+
 void updateWeather() {
     bool falling = rainEnabled || snowEnabled;
     overcast = approach(overcast, falling ? 1.0f : 0.0f, OVERCAST_TIME);
