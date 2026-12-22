@@ -1,4 +1,6 @@
 #include "UI.hpp"
+#include "Compare.hpp"
+#include "stb_image.h"
 #include "Collision.hpp"
 #include "Tour.hpp"
 #include "Scene.hpp"
@@ -26,6 +28,10 @@
 
 bool showUI = true;
 
+static GLuint loadingTexture = 0;
+static float loadingAspect = 16.0f / 9.0f;
+static double loadingStart = 0.0;
+
 void initUI() {
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -33,6 +39,21 @@ void initUI() {
     ImGui::StyleColorsDark();
     ImGui_ImplGlfw_InitForOpenGL(myWindow.getWindow(), true);
     ImGui_ImplOpenGL3_Init("#version 410");
+    loadingStart = glfwGetTime();
+    // the loading screen's picture (the palace at night)
+    int w, h, channels;
+    stbi_set_flip_vertically_on_load(false);
+    unsigned char* pixels = stbi_load("models/loading.jpg", &w, &h, &channels, 4);
+    if (pixels) {
+        glGenTextures(1, &loadingTexture);
+        glBindTexture(GL_TEXTURE_2D, loadingTexture);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        loadingAspect = (float)w / (float)h;
+        stbi_image_free(pixels);
+    }
 }
 
 static void keyRow(const char* keys, const char* action) {
@@ -139,6 +160,7 @@ static void uiWeather() {
         applyFog();
     }
     ImGui::SliderFloat("Wind", &windSpeed, 0.0f, 20.0f, "%.0f m/s");
+    ImGui::Checkbox("Morning mist", &groundFogEnabled);
 }
 
 static void uiScene() {
@@ -159,11 +181,32 @@ static void uiScene() {
     ImGui::SameLine();
     ImGui::Checkbox("Leaves", &leavesEnabled);
     ImGui::SameLine();
+    ImGui::Checkbox("Falling leaves (autumn)", &fallingLeavesEnabled);
+    ImGui::SameLine();
     ImGui::Checkbox("Flowers", &flowersEnabled);
     ImGui::SameLine();
     ImGui::Checkbox("Collisions", &collisionsEnabled);
     ImGui::SameLine();
     ImGui::Checkbox("Sound", &soundEnabled);
+    ImGui::SameLine();
+    ImGui::Checkbox("Planes", &airplanesEnabled);
+    ImGui::SameLine();
+    ImGui::Checkbox("Traffic by the hour", &trafficByHour);
+    ImGui::SameLine();
+    ImGui::Checkbox("A broken lamp", &brokenLampEnabled);
+}
+
+static void uiCompare() {
+    ImGui::SeparatorText("Split screen");
+    ImGui::Checkbox("Compare", &compareActive);
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(200.0f);
+    static const char* names[64];
+    for (int i = 0; i < COMPARE_ITEM_COUNT && i < 64; i++) names[i] = COMPARE_ITEMS[i].name;
+    ImGui::Combo("effect", &compareItem, names, glm::min(COMPARE_ITEM_COUNT, 64));
+    ImGui::SetNextItemWidth(200.0f);
+    ImGui::SliderFloat("line", &compareSplit, 0.05f, 0.95f, "%.2f");
+    if (compareActive) ImGui::TextDisabled("left: on, right: off (the frame is drawn twice)");
 }
 
 static void uiEffects() {
@@ -205,6 +248,8 @@ static void uiEffects() {
     ImGui::Checkbox("God rays", &godRaysEnabled);
     ImGui::SameLine();
     ImGui::Checkbox("Light beams", &lightBeamsEnabled);
+    ImGui::SameLine();
+    ImGui::Checkbox("Light cones", &lightConesEnabled);
     ImGui::Checkbox("Water reflections", &reflectionsEnabled);
     ImGui::SameLine();
     ImGui::Checkbox("SSR", &ssrEnabled);
@@ -493,6 +538,7 @@ static void uiMenu() {
         if (ImGui::BeginTabItem("Graphics")) {
             ImGui::BeginChild("g");
             uiGraphics();
+            uiCompare();
             uiEffects();
             uiPerformance();
             ImGui::EndChild();
@@ -532,6 +578,7 @@ void renderUI() {
     ImGui_ImplOpenGL3_NewFrame();
     ImGui_ImplGlfw_NewFrame();
     ImGui::NewFrame();
+    drawCompareOverlay();
 
     if (!showUI && !benchmarkRunning) profilerEnabled = false;
     if (showUI && !menuOpen) {   // a small overlay: the settings are in the menu (Esc)
@@ -604,16 +651,30 @@ void showLoading(float progress, const char* what) {
     ImGui_ImplGlfw_NewFrame();
     ImGui::NewFrame();
     ImGuiIO& io = ImGui::GetIO();
-    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always,
+    if (loadingTexture != 0) {   // the picture fills the window (cut, not stretched), darkened
+        float sw = io.DisplaySize.x, sh = io.DisplaySize.y;
+        float w = glm::max(sw, sh * loadingAspect), h = w / loadingAspect;
+        ImVec2 a((sw - w) * 0.5f, (sh - h) * 0.5f), b(a.x + w, a.y + h);
+        ImDrawList* back = ImGui::GetBackgroundDrawList();
+        back->AddImage((ImTextureID)(intptr_t)loadingTexture, a, b, ImVec2(0, 0), ImVec2(1, 1), IM_COL32(150, 150, 150, 255));
+        back->AddRectFilledMultiColor(ImVec2(0, sh * 0.55f), ImVec2(sw, sh), IM_COL32(0, 0, 0, 0), IM_COL32(0, 0, 0, 0),
+                                      IM_COL32(0, 0, 0, 200), IM_COL32(0, 0, 0, 200));
+    }
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.82f), ImGuiCond_Always,
         ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowBgAlpha(0.55f);
     ImGui::SetNextWindowSize(ImVec2(460.0f, 0.0f));
     ImGui::Begin("Loading", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoInputs);
     ImGui::SetWindowFontScale(1.4f);
-    ImGui::Text("Loading the scene...");
+    ImGui::Text("Soviet Town");
     ImGui::SetWindowFontScale(1.0f);
-    ImGui::ProgressBar(progress, ImVec2(-1.0f, 0.0f));
+    char percent[16];
+    snprintf(percent, sizeof(percent), "%d%%", (int)(progress * 100.0f + 0.5f));
+    ImGui::ProgressBar(progress, ImVec2(-1.0f, 0.0f), percent);
     ImGui::TextDisabled("%s", what);
+    ImGui::SameLine(ImGui::GetWindowWidth() - 60.0f);
+    ImGui::TextDisabled("%.1f s", glfwGetTime() - loadingStart);
     ImGui::End();
     ImGui::Render();
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());

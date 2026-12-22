@@ -1,6 +1,8 @@
 #include "Weather.hpp"
 #include "Lighting.hpp"
 #include "Collision.hpp"
+#include "Scene.hpp"
+#include <algorithm>
 
 #include <random>
 
@@ -31,6 +33,13 @@ bool leavesEnabled = true;
 const int LEAVES = 3000;
 const float LEAVES_AREA = 70.0f;   // meters around the camera
 static gps::Shader leavesShader;
+// autumn: leaves falling from the trees near the camera (shaders/falling_leaves.vert)
+bool fallingLeavesEnabled = true;
+const int FALLING_LEAVES = 2500;
+const int FALLING_LEAF_TREES = 32;
+const float FALLING_LEAF_DISTANCE = 90.0f;
+static gps::Shader fallingLeavesShader;
+static GLuint fallingLeavesVAO = 0, fallingLeavesVBO = 0;
 static GLuint leavesVAO = 0, leavesVBO = 0;
 
 bool cloudShadowsEnabled = true;
@@ -73,9 +82,73 @@ void initLeaves() {
     glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, sizeof(glm::vec4), (GLvoid*)0);
     glEnableVertexAttribArray(0);
     glBindVertexArray(0);
+
+    fallingLeavesShader.loadShader("shaders/falling_leaves.vert", "shaders/leaves.frag");
+    seeds.clear();
+    for (int i = 0; i < FALLING_LEAVES; i++) seeds.push_back(glm::vec4(random01(rng), random01(rng), random01(rng), (float)i));
+    glGenVertexArrays(1, &fallingLeavesVAO);
+    glBindVertexArray(fallingLeavesVAO);
+    glGenBuffers(1, &fallingLeavesVBO);
+    glBindBuffer(GL_ARRAY_BUFFER, fallingLeavesVBO);
+    glBufferData(GL_ARRAY_BUFFER, seeds.size() * sizeof(glm::vec4), seeds.data(), GL_STATIC_DRAW);
+    glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, sizeof(glm::vec4), (GLvoid*)0);
+    glEnableVertexAttribArray(0);
+    glBindVertexArray(0);
+}
+
+static void renderFallingLeaves() {
+    if (!fallingLeavesEnabled || season != SEASON_AUTUMN || !fallingLeavesVAO || leafyTrees.empty()) return;
+    glm::vec3 camera = cameraPosition();
+    // the nearest leafy trees (sorted again twice a second: the camera moves slowly)
+    static std::vector<int> nearest;
+    static float sortedAt = -10.0f;
+    static glm::vec3 sortedFrom(1e9f);
+    float now = (float)glfwGetTime();
+    if (now - sortedAt > 0.5f || glm::distance(camera, sortedFrom) > 20.0f) {
+        std::vector<std::pair<float, int>> byDistance;
+        for (int i = 0; i < (int)leafyTrees.size(); i++) {
+            float d = glm::distance(glm::vec2(camera.x, camera.z), glm::vec2(leafyTrees[i].crown.x, leafyTrees[i].crown.z));
+            if (d < FALLING_LEAF_DISTANCE) byDistance.push_back({ d, i });
+        }
+        std::sort(byDistance.begin(), byDistance.end());
+        nearest.clear();
+        for (int i = 0; i < (int)byDistance.size() && i < FALLING_LEAF_TREES; i++) nearest.push_back(byDistance[i].second);
+        sortedAt = now;
+        sortedFrom = camera;
+    }
+    if (nearest.empty()) return;
+    // a leaf keeps its tree: the trees go in a fixed order (by index), not by distance
+    std::vector<int> trees = nearest;
+    std::sort(trees.begin(), trees.end());
+    glm::vec4 crowns[FALLING_LEAF_TREES];
+    float grounds[FALLING_LEAF_TREES];
+    for (int i = 0; i < (int)trees.size(); i++) {
+        const LeafyTree& t = leafyTrees[trees[i]];
+        crowns[i] = glm::vec4(t.crown, t.radius);
+        grounds[i] = t.ground;
+    }
+    // a few even when it is calm, many in a gale; fewer while it rains
+    float amount = (0.25f + 0.75f * glm::smoothstep(1.0f, 12.0f, windSpeed)) * (1.0f - 0.5f * precipitation);
+    fallingLeavesShader.useShaderProgram();
+    fallingLeavesShader.setMat4("view", view);
+    fallingLeavesShader.setMat4("projection", projection);
+    fallingLeavesShader.setFloat("time", (float)glfwGetTime());
+    fallingLeavesShader.setVec2("wind", windVelocity());
+    fallingLeavesShader.setFloat("count", amount * FALLING_LEAVES);
+    fallingLeavesShader.setInt("numTrees", (int)trees.size());
+    glUniform4fv(glGetUniformLocation(fallingLeavesShader.shaderProgram, "treeCrown"), (GLsizei)trees.size(), &crowns[0].x);
+    glUniform1fv(glGetUniformLocation(fallingLeavesShader.shaderProgram, "treeGround"), (GLsizei)trees.size(), grounds);
+    fallingLeavesShader.setFloat("areaSize", 2.0f * FALLING_LEAF_DISTANCE + 60.0f);
+    fallingLeavesShader.setVec3("lightLevel", 0.25f * glm::vec3(0.6f, 0.65f, 0.75f) + 0.75f * lightColor * dayFactor);
+    glEnable(GL_PROGRAM_POINT_SIZE);
+    glBindVertexArray(fallingLeavesVAO);
+    glDrawArrays(GL_POINTS, 0, FALLING_LEAVES);
+    glBindVertexArray(0);
+    glDisable(GL_PROGRAM_POINT_SIZE);
 }
 
 void renderLeaves() {
+    renderFallingLeaves();
     // from a breeze (3 m/s) up to all of them in a storm (15 m/s); they settle when it rains or snows
     float amount = glm::smoothstep(3.0f, 15.0f, windSpeed) * (1.0f - precipitation);
     if (!leavesEnabled || amount <= 0.0f || !leavesVAO) return;

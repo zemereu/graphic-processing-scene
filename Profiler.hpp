@@ -16,3 +16,4 @@ extern int drawCallsLastFrame;   // glDrawElements calls (Mesh::Draw) in the las
 void profilerBeginFrame();
 void gpuMark(GpuPass pass);
 void profilerEndFrame();
+extern bool profilerPaused;   // the split screen's second picture is not timed

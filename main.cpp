@@ -21,6 +21,7 @@
 #include "Profiler.hpp"
 #include "Screenshot.hpp"
 #include "Settings.hpp"
+#include "Compare.hpp"
 
 #ifdef _WIN32
 extern "C" {
@@ -104,6 +105,8 @@ int main(int argc, const char* argv[]) {
         if (!photoMode) {   // photo mode stops the scene (the wind and the water still move)
             updateAnimations();
             updateDayCycle();
+            updateBrokenLamp();
+            updateTrafficByHour();
             updateTraffic();
             updateBirds();
             updatePedestrians();
@@ -112,7 +115,8 @@ int main(int argc, const char* argv[]) {
         }
         updateWeather();
         updateSound();
-        renderFrame();
+        if (compareActive) renderCompared();
+        else renderFrame();
         saveScreenshotIfRequested();
         gpuMark(PASS_UI);
         renderUI();

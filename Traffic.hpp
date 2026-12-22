@@ -25,6 +25,7 @@ struct Car {
     int route = -1;
     int stop = 0;
     float dwell = 0.0f;
+    bool out = false;   // off the roads at this hour (traffic by the hour): not driven, not drawn
 };
 // traffic lights at the junctions where three or more roads meet: the roads along one axis (east-west or
 // north-south) have green while the others wait; red, amber, green as in a real cycle
@@ -44,6 +45,11 @@ SignalState signalState(const TrafficSignal& signal);
 
 extern bool trafficEnabled;
 extern int trafficCars;
+// how busy the town is by the hour: the rush hours full, the night almost empty (cars and people go away
+// and come back out of sight of the camera)
+extern bool trafficByHour;
+float trafficDemand(float hour);   // 0..1
+void updateTrafficByHour();
 extern std::vector<TrafficLane> trafficLanes;
 extern std::vector<Car> cars;
 
@@ -92,6 +98,7 @@ struct Pedestrian {
     bool waiting = false;
     float crossT = 0.0f;   // 0..1 across
     glm::vec3 crossFrom, crossTo;
+    bool out = false;   // at home at this hour
 };
 struct PedestrianPose {
     glm::mat4 body, thighs[2], shins[2], arms[2];

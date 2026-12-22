@@ -5,6 +5,8 @@ uniform int numPointLights;
 uniform vec3 pointLightPos[MAX_POINT_LIGHTS];
 uniform vec3 pointLightColor;
 // the cars at night: a headlight cone at the front, a dim red glow behind (the nearest ones, Renderer.cpp)
+uniform vec3 brokenLamp;        // the broken street lamp flickers (Lighting.cpp)
+uniform float brokenLampLevel;
 #define MAX_CAR_LIGHTS 12
 uniform int numCarLights;
 uniform vec3 carHeadPos[MAX_CAR_LIGHTS];
@@ -58,6 +60,7 @@ float matShininess = shininess;
 float matSpecular = specularStrength;
 
 vec3 ambient = vec3(0.0f);
+float lastSunShadow = 0.0f;   // the sun's (moon's) shadow here, kept for the snow's sparkles
 vec3 diffuse = vec3(0.0f);
 vec3 specular = vec3(0.0f);
 
@@ -155,6 +158,7 @@ void addLights()
 
     vec3 dirLightEye = normalize((view * vec4(lightDir, 0.0f)).xyz);
     float sunShadow = 1.0f - (1.0f - computeShadow(dirLightEye)) * (1.0f - cloudShadow(worldPos, lightDir));
+    lastSunShadow = sunShadow;
     if (sunShadow < 0.99f && dot(normalWorld, lightDir) > 0.0f) sunShadow = max(sunShadow, 0.85f * contactShadow(lightDir, normalWorld));
     addLight(dirLightEye, lightColor, 1.0f, sunShadow, 0.35f);
     // translucency: a leaf with the sun behind it glows (the light comes through it, scattered), the more
@@ -171,6 +175,7 @@ void addLights()
 
     if (clusteredLights && numPointLights > 0) {
         ivec2 cell = lampCell(worldPos);
+        bool nearBroken = distance(worldPos, brokenLamp) < 40.0f;
         for (int i = 0; i < cell.y; i++) {
             vec4 lamp = texelFetch(lampGrid, cell.x + i);
             vec3 toLight = (view * vec4(lamp.xyz, 1.0f)).xyz - fPosEye;
@@ -178,7 +183,8 @@ void addLights()
             if (dist < lamp.w) {
                 int k = lampShadowIndex(lamp.xyz);
                 float shadow = k >= 0 ? lampShadow(k, lamp.xyz, toLight / dist) : 0.0f;
-                addLight(toLight / dist, pointLightColor, lampAttenuation(dist, lamp.w), shadow, 1.0f);
+                float level = (nearBroken && distance(lamp.xyz, brokenLamp) < 0.05f) ? brokenLampLevel : 1.0f;
+                addLight(toLight / dist, pointLightColor, lampAttenuation(dist, lamp.w) * level, shadow, 1.0f);
             }
         }
     } else {

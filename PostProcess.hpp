@@ -35,6 +35,10 @@ extern const char* DEBUG_VIEW_NAMES[DEBUG_VIEWS];
 // temporal antialiasing (the projection moves by a fraction of a pixel each frame, the frames are blended)
 // and camera motion blur (a shutter of MOTION_BLUR_SHUTTER seconds)
 extern bool taaEnabled, motionBlurEnabled;
+extern bool lightConesEnabled;   // the cones of the street lamps and the headlights in the air
+// the split screen (Compare.cpp): a TAA history for each half
+void useTemporalHistory(int set);
+extern bool taaHistoryHold;
 extern bool ssgiEnabled;   // screen-space global illumination: the light bounced off what is on the screen
 extern bool gtaoEnabled;   // the ambient occlusion as GTAO (horizons in slices) instead of hemisphere samples
 extern gps::Shader taaShader, motionBlurShader;

@@ -125,14 +125,26 @@ vec3 wetReflection(vec3 lit)
     return lit;
 }
 
+float iceSnowCover = 0.0f;   // the snow on the frozen lake (water.glsl)
+
 vec3 snowGlitter()
 {
-    if (snow > 0.5f && groundUse != 1) {
-        vec3 cell = floor(worldPos * 40.0f);
-        vec3 viewWorld = transpose(mat3(view)) * viewDir;
-        float h = fract(sin(dot(cell, vec3(12.9898f, 78.233f, 37.719f)) + dot(floor(viewWorld * 6.0f), vec3(3.1f, 7.7f, 1.3f))) * 43758.5453f);
-        float glint = step(0.996f, h) * (snow - 0.5f) * 2.0f * max(dot(normalEye, normalize((view * vec4(lightDir, 0.0f)).xyz)), 0.0f);
-        return glint * lightColor * 3.0f * smoothstep(20.0f, 2.0f, length(fPosEye));
-    }
-    return vec3(0.0f);
+    // sparkles: each grain (a cell of a few millimeters near the camera, bigger further away) is a tiny
+    // mirror turned its own way; the ones that send the sun (or the moon) into the eye flash. They change
+    // as the camera moves. On the snow, and on the drifts on the frozen lake
+    float cover = max(snow, surfaceMode == 2 ? iceSnowCover : 0.0f);
+    if (cover < 0.3f || groundUse == 1) return vec3(0.0f);
+    float dist = length(fPosEye);
+    if (dist > 70.0f) return vec3(0.0f);
+    float scale = 45.0f / (1.0f + dist * 0.12f);
+    vec3 cell = floor(worldPos * scale);
+    vec3 r = fract(sin(vec3(dot(cell, vec3(12.9898f, 78.233f, 37.719f)), dot(cell, vec3(39.346f, 11.135f, 83.155f)),
+                            dot(cell, vec3(73.156f, 52.235f, 9.151f)))) * 43758.5453f);
+    if (r.x < 0.82f) return vec3(0.0f);   // only some grains are faceted
+    vec3 l = normalize((view * vec4(lightDir, 0.0f)).xyz);
+    vec3 facet = normalize(normalEye + (r - 0.5f) * 1.6f);
+    vec3 h = normalize(l + viewDir);
+    float glint = pow(max(dot(facet, h), 0.0f), 900.0f) * max(dot(normalEye, l), 0.0f);
+    float shadowed = 1.0f - lastSunShadow;
+    return glint * lightColor * shadowed * 40.0f * smoothstep(0.3f, 0.7f, cover) * (1.0f - smoothstep(45.0f, 70.0f, dist));
 }

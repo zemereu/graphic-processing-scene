@@ -45,6 +45,7 @@ const float LIGHTNING_MAX_DELAY = 12.0f;
 const glm::vec3 LIGHTNING_COLOR(2.4f, 2.6f, 3.2f);
 
 extern bool leavesEnabled;
+extern bool fallingLeavesEnabled;   // autumn: from the trees
 void initLeaves();
 void renderLeaves();
 void initRain();

@@ -121,6 +121,24 @@ bool loadCityProps(const char* path) {
     return true;
 }
 
+std::vector<LeafyTree> leafyTrees;
+
+static gps::BoundingBox treeBox(int species) {   // once per species
+    static gps::BoundingBox boxes[TREE_SPECIES_COUNT];
+    static bool known[TREE_SPECIES_COUNT] = {};
+    if (!known[species]) {
+        gps::BoundingBox box{ glm::vec3(1e9f), glm::vec3(-1e9f) };
+        for (const gps::BoundingBox& b : treeModels[species].GetMeshBounds()) {
+            if (b.min.x > b.max.x) continue;
+            box.min = glm::min(box.min, b.min);
+            box.max = glm::max(box.max, b.max);
+        }
+        boxes[species] = box;
+        known[species] = true;
+    }
+    return boxes[species];
+}
+
 // one line per tree
 static bool loadNearTrees(const char* path, bool forest) {
     std::ifstream in(path);
@@ -139,7 +157,13 @@ static bool loadNearTrees(const char* path, bool forest) {
                 glm::mat4 m = glm::translate(glm::mat4(1.0f), glm::vec3(x, y, z));
                 m = glm::rotate(m, glm::radians(yaw), glm::vec3(0.0f, 1.0f, 0.0f));
                 m = glm::scale(m, glm::vec3(scale));
-                if (i >= FIRST_LEAFY_TREE) leafy.push_back({ &treeModels[i], m });
+                if (i >= FIRST_LEAFY_TREE) {
+                    leafy.push_back({ &treeModels[i], m });
+                    gps::BoundingBox box = treeBox(i);
+                    float height = (box.max.y - box.min.y) * scale;
+                    float radius = 0.5f * glm::max(box.max.x - box.min.x, box.max.z - box.min.z) * scale;
+                    leafyTrees.push_back({ glm::vec3(x, y + box.min.y * scale + 0.65f * height, z), radius, y });
+                }
                 else nearTrees.push_back({ i, m, forest });
             }
         }

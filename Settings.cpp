@@ -51,7 +51,9 @@ static const std::vector<BoolSetting>& boolSettings() {
         { "fireworks", &fireworksEnabled },
         { "computed_sky", &proceduralSkyEnabled }, { "all_lamps", &clusteredLightsEnabled }, { "lamp_shadows", &lampShadowsEnabled }, { "translucency", &translucencyEnabled },
         { "triplanar", &triplanarEnabled }, { "specular_aa", &specularAAEnabled }, { "contact_shadows", &contactShadowsEnabled },
-        { "gtao", &gtaoEnabled }, { "ssgi", &ssgiEnabled }, { "waves", &wavesEnabled }, { "lens_dirt", &lensDirtEnabled }, { "vignette", &vignetteEnabled },
+        { "gtao", &gtaoEnabled }, { "ssgi", &ssgiEnabled }, { "light_cones", &lightConesEnabled }, { "morning_mist", &groundFogEnabled },
+        { "falling_leaves", &fallingLeavesEnabled }, { "planes", &airplanesEnabled }, { "traffic_by_hour", &trafficByHour },
+        { "broken_lamp", &brokenLampEnabled }, { "waves", &wavesEnabled }, { "lens_dirt", &lensDirtEnabled }, { "vignette", &vignetteEnabled },
         { "chromatic_aberration", &chromaticAberrationEnabled }, { "moon_auto", &moonPhaseAuto }, { "snow_tracks", &snowTracksEnabled }, { "lens_rain", &lensRainEnabled }, { "window_rain", &windowRainEnabled },
         { "caustics", &causticsEnabled }, { "heat_haze", &heatHazeEnabled },
     };

@@ -64,8 +64,10 @@ void profilerBeginFrame() {
 }
 
 // a timestamp when the GPU reaches this point: the pass runs until the next mark
+bool profilerPaused = false;
+
 void gpuMark(GpuPass pass) {
-    if (!profilerEnabled || !queriesCreated) return;
+    if (!profilerEnabled || !queriesCreated || profilerPaused) return;
     FrameQueries& f = frames[currentFrame];
     if (f.count >= MAX_MARKS - 1) return;
     glQueryCounter(f.queries[f.count], GL_TIMESTAMP);

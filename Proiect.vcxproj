@@ -162,6 +162,7 @@
     <ClCompile Include="SkyBox.cpp" />
     <ClCompile Include="Atmosphere.cpp" />
     <ClCompile Include="Benchmark.cpp" />
+    <ClCompile Include="Compare.cpp" />
     <ClCompile Include="SnowTracks.cpp" />
     <ClCompile Include="Waves.cpp" />
     <ClCompile Include="Fireworks.cpp" />
@@ -205,6 +206,7 @@
     <ClInclude Include="SkyBox.hpp" />
     <ClInclude Include="Atmosphere.hpp" />
     <ClInclude Include="Benchmark.hpp" />
+    <ClInclude Include="Compare.hpp" />
     <ClInclude Include="SnowTracks.hpp" />
     <ClInclude Include="Waves.hpp" />
     <ClInclude Include="Fireworks.hpp" />

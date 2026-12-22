@@ -5,6 +5,7 @@
 #include "Traffic.hpp"
 #include "Birds.hpp"
 #include "Fireworks.hpp"
+#include "Collision.hpp"
 #define NOMINMAX   // windows.h (seen through miniaudio by IntelliSense) must not define min / max
 #include "miniaudio.h"
 
@@ -63,12 +64,85 @@ static void setPlace(ma_sound& sound, const glm::vec3& p, const glm::vec3& veloc
     ma_sound_set_position(&sound, p.x, p.y, p.z);
     ma_sound_set_velocity(&sound, velocity.x, velocity.y, velocity.z);
 }
+static float ambientScale = 1.0f;   // lower while the tour's music plays
+
+// the palace tower's bell strikes the hours (from the top of the tower: heard across the town, late with
+// the distance); an owl calls now and then at night, somewhere in the trees around the camera. Both made by
+// tools/sounds_extra.py
+const int BELL_VOICES = 3;
+static ma_sound bellVoices[BELL_VOICES];
+static bool bellReady[BELL_VOICES] = {};
+static int nextBellVoice = 0;
+static int bellStrikesLeft = 0;
+static float bellWait = 0.0f;
+static float lastHour = -1.0f;
+static ma_sound owlVoice;
+static bool owlReady = false;
+static float owlWait = 20.0f;
+const float BELL_INTERVAL = 2.4f;   // seconds between two strikes
+
+static bool initOneShot(ma_sound& sound, const char* file, float minDistance, float maxDistance) {
+    if (ma_sound_init_from_file(&audioEngine, file, MA_SOUND_FLAG_DECODE, NULL, NULL, &sound) != MA_SUCCESS) return false;
+    ma_sound_set_attenuation_model(&sound, ma_attenuation_model_inverse);
+    ma_sound_set_min_distance(&sound, minDistance);
+    ma_sound_set_max_distance(&sound, maxDistance);
+    return true;
+}
+
+static glm::vec3 bellTower() {
+    return glm::vec3(placed(satuMarePlace) * glm::vec4(0.0f, 85.0f, 10.0f, 1.0f));
+}
+
+// the hours and the night birds
+static void updateTimedSounds(float dt) {
+    // a new hour: as many strikes as the hour on a clock face; not in the time-lapse (the hours fly by)
+    float hourLength = dayCycleRunning && dayCycleSpeed > 0.0f ? 1.0f / dayCycleSpeed : 0.0f;   // seconds
+    if (lastHour >= 0.0f && floorf(timeOfDay) != floorf(lastHour) && hourLength > 30.0f) {
+        int h = (int)floorf(timeOfDay) % 12;
+        bellStrikesLeft = h == 0 ? 12 : h;
+        bellWait = glm::distance(cameraPosition(), bellTower()) / SPEED_OF_SOUND;
+    }
+    lastHour = timeOfDay;
+    if (bellStrikesLeft > 0) {
+        bellWait -= dt;
+        if (bellWait <= 0.0f) {
+            int v = nextBellVoice;
+            nextBellVoice = (nextBellVoice + 1) % BELL_VOICES;
+            if (bellReady[v]) {
+                glm::vec3 at = bellTower();
+                ma_sound_set_position(&bellVoices[v], at.x, at.y, at.z);
+                ma_sound_seek_to_pcm_frame(&bellVoices[v], 0);
+                ma_sound_set_volume(&bellVoices[v], 1.0f * ambientScale);
+                ma_sound_start(&bellVoices[v]);
+            }
+            bellStrikesLeft--;
+            bellWait = BELL_INTERVAL;
+        }
+    }
+    // the owl: at night, when it is dry and the snow has not come
+    bool owlNight = dayFactor < 0.1f && !rainEnabled && !snowEnabled && season != SEASON_WINTER;
+    owlWait -= dt;
+    if (owlWait <= 0.0f) {
+        owlWait = std::uniform_real_distribution<float>(25.0f, 70.0f)(soundRng);
+        if (owlNight && owlReady) {
+            float a = std::uniform_real_distribution<float>(0.0f, 6.2832f)(soundRng);
+            float d = std::uniform_real_distribution<float>(40.0f, 110.0f)(soundRng);
+            glm::vec3 c = cameraPosition();
+            glm::vec3 at(c.x + cos(a) * d, groundHeight(c.x + cos(a) * d, c.z + sin(a) * d) + 9.0f, c.z + sin(a) * d);
+            ma_sound_set_position(&owlVoice, at.x, at.y, at.z);
+            ma_sound_seek_to_pcm_frame(&owlVoice, 0);
+            ma_sound_set_pitch(&owlVoice, std::uniform_real_distribution<float>(0.93f, 1.07f)(soundRng));
+            ma_sound_set_volume(&owlVoice, 0.8f * ambientScale);
+            ma_sound_start(&owlVoice);
+        }
+    }
+}
+
 static const char* MUSIC_FILE = "sounds/kletka.mp3";
 const float MUSIC_VOLUME = 0.8f;
 static ma_sound music;
 static int musicState = 0;
 static bool musicOn = false;
-static float ambientScale = 1.0f;
 
 void initSound() {
     if (ma_engine_init(NULL, &audioEngine) != MA_SUCCESS) {
@@ -93,6 +167,8 @@ void initSound() {
                                            &thunderSound) == MA_SUCCESS;
     if (thunderReady) ma_sound_set_attenuation_model(&thunderSound, ma_attenuation_model_none);   // only its direction
     for (int i = 0; i < CAR_VOICES; i++) carVoiceReady[i] = initPlaced(carVoices[i], "sounds/traffic.wav", 6.0f, 120.0f);
+    for (int i = 0; i < BELL_VOICES; i++) bellReady[i] = initOneShot(bellVoices[i], "sounds/bell.wav", 120.0f, 4000.0f);
+    owlReady = initOneShot(owlVoice, "sounds/owl.wav", 15.0f, 400.0f);
     flockVoiceReady = initPlaced(flockVoice, "sounds/birds.wav", 10.0f, 200.0f);
     for (int i = 0; i < BANG_VOICES; i++) {
         bangReady[i] = ma_sound_init_from_file(&audioEngine, "sounds/firework.wav", MA_SOUND_FLAG_DECODE, NULL, NULL,
@@ -111,9 +187,15 @@ void updateSound() {
     float target[SOUND_LOOPS];
     target[SOUND_WIND] = glm::clamp(0.12f + windSpeed / 18.0f, 0.0f, 1.0f) * 0.7f;
     target[SOUND_RAIN] = rainEnabled ? 0.8f * precipitation : 0.0f;
-    target[SOUND_TRAFFIC] = trafficEnabled ? 0.1f + 0.15f * dayFactor : 0.0f;   // the far town; the near cars are placed
-    target[SOUND_BIRDS] = (birdsEnabled && !falling) ? 0.25f * glm::smoothstep(0.4f, 0.9f, dayFactor) : 0.0f;
-    target[SOUND_CRICKETS] = (!falling && snowCover < 0.1f) ? 0.35f * (1.0f - glm::smoothstep(0.1f, 0.5f, dayFactor)) : 0.0f;
+    // the far town follows the traffic of the hour (the near cars are placed)
+    target[SOUND_TRAFFIC] = trafficEnabled ? 0.04f + 0.24f * trafficDemand(timeOfDay) : 0.0f;
+    // the birds: loudest at dawn (the dawn chorus), few in winter; the crickets: warm nights only
+    float dawn = glm::smoothstep(4.5f, 5.5f, timeOfDay) * (1.0f - glm::smoothstep(7.0f, 8.5f, timeOfDay));
+    float birdSeason = season == SEASON_WINTER ? 0.25f : season == SEASON_AUTUMN ? 0.6f : 1.0f;
+    target[SOUND_BIRDS] = (birdsEnabled && !falling)
+        ? (0.25f * glm::smoothstep(0.4f, 0.9f, dayFactor) + 0.4f * dawn) * birdSeason : 0.0f;
+    float cricketSeason = season == SEASON_SUMMER ? 1.0f : season == SEASON_SPRING ? 0.5f : season == SEASON_AUTUMN ? 0.25f : 0.0f;
+    target[SOUND_CRICKETS] = (!falling && snowCover < 0.1f) ? 0.35f * cricketSeason * (1.0f - glm::smoothstep(0.1f, 0.5f, dayFactor)) : 0.0f;
     float k = 1.0f - exp(-1.5f * glm::min(deltaTime, 0.1f));   // the volumes change smoothly, in about a second
     ambientScale += ((musicOn && musicState > 0 ? 0.35f : 1.0f) - ambientScale) * k;
     for (int i = 0; i < SOUND_LOOPS; i++) {
@@ -122,6 +204,7 @@ void updateSound() {
         ma_sound_set_volume(&loops[i], loopVolume[i]);
     }
     if (loopReady[SOUND_WIND]) ma_sound_set_pitch(&loops[SOUND_WIND], 0.85f + windSpeed / 50.0f);
+    updateTimedSounds(glm::min(deltaTime, 0.1f));
 
     // the listener: the camera, where it looks, how fast it moves (for the Doppler effect)
     glm::vec3 listener = cameraPosition();
@@ -137,7 +220,7 @@ void updateSound() {
     // the nearest moving cars
     std::vector<std::pair<float, int>> nearestCars;
     for (int i = 0; trafficEnabled && i < (int)cars.size(); i++) {
-        if (cars[i].speed < 1.0f) continue;
+        if (cars[i].speed < 1.0f || cars[i].out) continue;
         nearestCars.push_back({ glm::distance(listener, glm::vec3(carMatrix(cars[i])[3])), i });
     }
     std::sort(nearestCars.begin(), nearestCars.end());
@@ -227,6 +310,8 @@ void shutdownSound() {
     for (int i = 0; i < SOUND_LOOPS; i++) if (loopReady[i]) ma_sound_uninit(&loops[i]);
     for (int i = 0; i < CAR_VOICES; i++) if (carVoiceReady[i]) ma_sound_uninit(&carVoices[i]);
     if (flockVoiceReady) ma_sound_uninit(&flockVoice);
+    for (int i = 0; i < BELL_VOICES; i++) if (bellReady[i]) ma_sound_uninit(&bellVoices[i]);
+    if (owlReady) ma_sound_uninit(&owlVoice);
     if (thunderReady) ma_sound_uninit(&thunderSound);
     for (int i = 0; i < BANG_VOICES; i++) if (bangReady[i]) ma_sound_uninit(&bangVoices[i]);
     ma_engine_uninit(&audioEngine);

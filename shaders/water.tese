@@ -21,6 +21,7 @@ uniform float time;
 uniform vec2 waveWind;        // the wind's direction (x, z), normalized
 uniform float waveStrength;   // 0 calm .. 1 strong wind
 uniform vec3 cameraPosition;
+uniform int season;   // 3: winter, the lake is frozen
 
 const int WAVES = 4;
 const float GRAVITY = 9.81f;
@@ -46,6 +47,7 @@ void main()
 
     // far from the camera the waves are flat: they would only shimmer there
     float near = 1.0f - smoothstep(150.0f, 400.0f, distance(world, cameraPosition));
+    if (season == 3) near = 0.0f;
     vec3 offset = vec3(0.0f);
     vec3 tangent = vec3(1.0f, 0.0f, 0.0f), bitangent = vec3(0.0f, 0.0f, 1.0f);
     for (int i = 0; i < WAVES; i++) {

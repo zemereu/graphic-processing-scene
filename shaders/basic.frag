@@ -43,10 +43,10 @@ vec3 viewDir;
 #include "basic/ssr.glsl"
 #include "basic/lighting.glsl"
 #include "basic/weather.glsl"
+#include "common/season.glsl"
 #include "basic/water.glsl"
 #include "basic/interior.glsl"
 #include "common/raindrops.glsl"
-#include "common/season.glsl"
 uniform bool evergreen;   // conifers: they keep their needles in winter
 uniform bool grass;       // grass props: green, but not leaves
 uniform bool windowRain;
@@ -108,7 +108,7 @@ void main()
     if (!flatShading) {
         vec3 mapNormal;
         if (surfaceMode == 2) {
-            mapNormal = waveNormal(uv);
+            mapNormal = frozen() ? iceNormal() : waveNormal(uv);
         } else {
             mapNormal = texture(normalTexture, uv).xyz * 2.0f - 1.0f;
             mapNormal.xy *= (1.0f - 0.7f * smoothstep(60.0f, 400.0f, length(fPosEye))) * (1.0f - 0.7f * steep);
@@ -136,14 +136,14 @@ void main()
             }
         }
     }
-    if (surfaceMode == 2) matShininess = 300.0f;
+    if (surfaceMode == 2) matShininess = frozen() ? 140.0f : 300.0f;
     preparePBR(texSample.rgb);
 
     addLights();
     diffuse += causticLight(transpose(mat3(view)) * normalEye);
 
     vec3 texColor = texSample.rgb;
-    if (surfaceMode == 2) texColor = waterBodyColor(texColor);
+    if (surfaceMode == 2) texColor = frozen() ? iceColor() : waterBodyColor(texColor);
     if (surfaceMode == 1) {
         vec3 macro = texture(diffuseTexture, fTexCoords * 0.19f + vec2(0.37f, 0.71f)).rgb;
         float w = 0.3f + 0.3f * smoothstep(30.0f, 400.0f, length(fPosEye));
@@ -163,12 +163,13 @@ void main()
         lit = mix(lit * 0.6f, mix(skyColor(skyDir, 0.0f), ssr.rgb, ssr.a), clamp(fresnel + 0.12f, 0.0f, 1.0f));
         specColor = vec3(1.0f);
     }
-    if (surfaceMode == 2) lit = waterReflection(lit);
+    if (surfaceMode == 2) lit = frozen() ? iceReflection(lit) : waterReflection(lit);
     vec3 color = lit + specular * specColor + EMISSIVE_INTENSITY * emissiveColor * texColor;
     color += snowGlitter();
 
     float fragmentDistance = length(fPosEye);
-    float fogFactor = fogVisibility(fragmentDistance);   // 1 = no fog, 0 = only fog
+    float fogFactor = fogVisibility(fragmentDistance)   // 1 = no fog, 0 = only fog
+                    * groundFogVisibility(cameraWorldPosition(view), worldPos);
     vec3 viewDirWorld = transpose(mat3(view)) * (fPosEye / fragmentDistance);
     color = mix(hazeColor(viewDirWorld), color, clamp(fogFactor, 0.0f, 1.0f));
 

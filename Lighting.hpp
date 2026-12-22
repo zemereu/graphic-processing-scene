@@ -7,6 +7,11 @@ extern glm::vec3 lightDir;
 extern glm::vec3 lightColor;
 
 extern float timeOfDay;
+// the morning mist (fog.glsl: groundFogVisibility)
+extern bool groundFogEnabled;
+extern bool airplanesEnabled;   // airliners high in the sky (skybox.frag)
+const float GROUND_FOG_DENSITY = 0.028f;   // per meter at its base, at its thickest
+float groundFogAmount();
 extern bool dayCycleRunning;
 extern float dayCycleSpeed;   // hours of the scene per second
 const float DEFAULT_DAY_CYCLE_SPEED = 0.1f;   // a day in 4 minutes
@@ -41,6 +46,13 @@ const float SQUARE_LAMP_RANGE = 75.0f;   // the big lamps of the squares (layout
 const int LAMP_GRID_TEXTURE_UNIT = 15;
 void bindLampGrid(gps::Shader& shader);
 int litLampCount();   // for the info: how many lamps light the scene
+int nearestLamps(const glm::vec3& from, int n, glm::vec3* out);   // the lights of the n lamps nearest a point
+// the broken street lamp: it flickers
+extern bool brokenLampEnabled;
+extern glm::vec3 brokenLamp;
+extern float brokenLampLevel;
+void updateBrokenLamp();
+float lampLevel(const glm::vec3& light);   // 1, or the broken lamp's flicker
 // the street lamps' shadows: cube maps for the 4 nearest lamps, in the floodlights' shadow array
 extern bool lampShadowsEnabled;
 extern bool lampShadowPass;   // drawing them: the lamp posts themselves are left out

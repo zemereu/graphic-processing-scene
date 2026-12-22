@@ -77,3 +77,7 @@ void createReflectionBuffers(int width, int height);
 void deleteReflectionBuffers();
 void renderReflection();
 void bindReflection();
+
+// the headlights of the nearest cars at night (for their cones in the air: PostProcess.cpp)
+extern std::vector<glm::vec3> carHeadPositions, carHeadDirections;
+extern float frameTime;   // seconds, read once at the start of each frame: the same in all its passes

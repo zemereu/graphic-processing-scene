@@ -159,6 +159,50 @@ static glm::ivec2 lampGridSize(0);
 static int lampCount = 0;
 static std::vector<glm::vec3> allLamps;   // every lamp's light (for the shadows of the nearest)
 
+// one street lamp is broken: it flickers (its light, its bulb, its cone), on a street of the town tour
+const glm::vec3 BROKEN_LAMP_NEAR(104.0f, 0.0f, 640.0f);
+bool brokenLampEnabled = true;
+glm::vec3 brokenLamp(1e9f);   // its light, set with the grid
+float brokenLampLevel = 1.0f;
+
+static float flickerHash(float x) {
+    return glm::fract(sin(x * 12.9898f) * 43758.5453f);
+}
+
+// on for a few seconds, then a burst of stutters, sometimes out for a moment
+void updateBrokenLamp() {
+    float t = (float)glfwGetTime();
+    float period = 7.0f;
+    float cycle = floor(t / period);
+    float local = t - cycle * period;
+    float burst = 1.6f + 2.0f * flickerHash(cycle);
+    brokenLampLevel = 1.0f;
+    if (local < burst) {
+        float slice = floor(t / 0.06f);
+        float h = flickerHash(slice + cycle * 17.0f);
+        brokenLampLevel = h < 0.45f ? 0.04f : h < 0.6f ? 0.45f : 1.0f;
+    } else if (flickerHash(cycle + 0.5f) < 0.25f && local > period - 1.2f) {
+        brokenLampLevel = 0.04f;   // out, then it catches again
+    }
+    if (!brokenLampEnabled) brokenLampLevel = 1.0f;
+}
+
+float lampLevel(const glm::vec3& light) {
+    return glm::distance(light, brokenLamp) < 0.05f ? brokenLampLevel : 1.0f;
+}
+
+int nearestLamps(const glm::vec3& from, int n, glm::vec3* out) {
+    std::vector<std::pair<float, int>> byDistance;
+    for (int i = 0; i < (int)allLamps.size(); i++) {
+        float d = glm::distance(from, allLamps[i]);
+        if (d < 150.0f) byDistance.push_back({ d, i });
+    }
+    int count = glm::min(n, (int)byDistance.size());
+    std::partial_sort(byDistance.begin(), byDistance.begin() + count, byDistance.end());
+    for (int i = 0; i < count; i++) out[i] = allLamps[byDistance[i].second];
+    return count;
+}
+
 static void buildLampGrid() {
     std::vector<glm::vec3> lamps;
     std::vector<float> ranges;
@@ -175,6 +219,11 @@ static void buildLampGrid() {
     }
     lampCount = (int)lamps.size();
     allLamps = lamps;
+    float best = 1e9f;
+    for (int i = (int)LAMP_POSITIONS.size(); i < (int)lamps.size(); i++) {   // a street lamp of the town
+        float d = glm::distance(glm::vec2(lamps[i].x, lamps[i].z), glm::vec2(BROKEN_LAMP_NEAR.x, BROKEN_LAMP_NEAR.z));
+        if (d < best) { best = d; brokenLamp = lamps[i]; }
+    }
     glm::vec2 low(1e9f), high(-1e9f);
     for (const glm::vec3& l : lamps) {
         low = glm::min(low, glm::vec2(l.x, l.z) - SQUARE_LAMP_RANGE);
@@ -224,6 +273,8 @@ void bindLampGrid(gps::Shader& shader) {
     shader.setVec2("lampGridOrigin", lampGridOrigin);
     shader.setFloat("lampGridCell", LAMP_GRID_CELL);
     glUniform2i(gps::Shader::location(shader.shaderProgram, "lampGridSize"), lampGridSize.x, lampGridSize.y);
+    shader.setVec3("brokenLamp", brokenLamp);
+    shader.setFloat("brokenLampLevel", brokenLampLevel);
 }
 
 int litLampCount() {
@@ -269,13 +320,35 @@ void initSkybox() {
 }
 
 // how much of each sky (dayFactor), how they are turned, and their textures
+// the morning mist: it settles in the low places (the lake, the valleys) before dawn, thickest around
+// sunrise, and lifts (rises and thins) as the sun warms the air; less of it in rain, wind blows it away
+bool groundFogEnabled = true;
+bool airplanesEnabled = true;
+
+float groundFogAmount() {
+    if (!groundFogEnabled) return 0.0f;
+    float t = timeOfDay;
+    float a = glm::smoothstep(3.5f, 5.5f, t) * (1.0f - glm::smoothstep(7.0f, 9.5f, t));
+    return a * (1.0f - 0.6f * precipitation) * (1.0f - glm::smoothstep(4.0f, 10.0f, windSpeed));
+}
+
+static void setGroundFog(gps::Shader& shader) {
+    float a = groundFogAmount();
+    float lift = glm::smoothstep(6.5f, 9.5f, timeOfDay);
+    shader.setFloat("groundFogDensity", GROUND_FOG_DENSITY * a * (1.0f - 0.6f * lift));
+    shader.setFloat("groundFogBase", WATER_LEVEL + 1.0f + 10.0f * lift);
+    shader.setFloat("groundFogHeight", 6.0f + 8.0f * lift);
+}
+
 void setSkyUniforms(gps::Shader& shader) {
+    setGroundFog(shader);
     shader.setFloat("daylight", dayFactor);
     shader.setInt("proceduralSky", proceduralSkyEnabled);
     shader.setFloat("daySkyAngle", proceduralSkyEnabled ? 0.0f : daySkyAngle);   // the computed sky is already where the sun is
     shader.setFloat("nightSkyAngle", nightSkyAngle);
     shader.setVec3("moonDirection", moonDirection());
     shader.setFloat("moonLit", moonIllumination());
+    shader.setFloat("skyTime", fmodf(frameTime, 3600.0f));
     shader.setVec3("sunDirection", sunDirection(timeOfDay));
     shader.setVec3("flashDirection", flashDirection);
     shader.setVec3("flashColor", flashColor);
@@ -303,6 +376,7 @@ void renderSkybox() {
     skyboxShader.setFloat("cloudCover", cloudCover());
     skyboxShader.setFloat("cloudOvercast", overcast);
     skyboxShader.setFloat("rainbow", rainbowStrength());
+    skyboxShader.setInt("planesEnabled", airplanesEnabled);
     skyboxShader.setInt("volumetricClouds", volumetricCloudsEnabled && !reflectionPass);   // the reflection: flat, cheaper
     daySky.Draw(skyboxShader, view, projection);
     applyViewMode();
@@ -598,7 +672,8 @@ static void renderLampCube(int slot) {
 }
 
 void renderLampShadowMaps() {
-    bool on = shadowsEnabled && lampShadowsEnabled && nightMode && clusteredLightsEnabled && !allLamps.empty();
+    if (!lampShadowsEnabled) return;   // switched off for a moment (the split screen): the maps stay as they are
+    bool on = shadowsEnabled && nightMode && clusteredLightsEnabled && !allLamps.empty();
     if (!on) {
         for (bool& used : lampSlotUsed) used = false;
         return;
@@ -681,7 +756,7 @@ void bindShadowMaps() {
     int used = 0;
     for (int s = 0; s < LAMP_SHADOWS; s++) slots[s] = lampSlotUsed[s] ? lampShadowSlots[s] : glm::vec3(1e9f);
     for (bool u : lampSlotUsed) used += u ? 1 : 0;
-    myBasicShader.setInt("numLampShadows", used > 0 ? LAMP_SHADOWS : 0);
+    myBasicShader.setInt("numLampShadows", used > 0 && lampShadowsEnabled ? LAMP_SHADOWS : 0);
     myBasicShader.setVec3s("lampShadowPos", LAMP_SHADOWS, slots);
     myBasicShader.setMat4s("lampShadowSpace", LAMP_SHADOWS * 6, lampShadowMatrices);
     myBasicShader.setVec2("lampShadowNearFar", glm::vec2(LAMP_SHADOW_NEAR, SQUARE_LAMP_RANGE));

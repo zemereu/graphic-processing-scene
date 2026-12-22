@@ -1,5 +1,6 @@
 #include "Traffic.hpp"
 #include "Scene.hpp"
+#include "Lighting.hpp"
 
 #include <fstream>
 #include <map>
@@ -221,12 +222,64 @@ bool junctionFree(int lane) {
     return true;
 }
 
+bool trafficByHour = true;
+
+float trafficDemand(float hour) {
+    // a value each hour, from midnight; in between: linear
+    static const float BY_HOUR[24] = { 0.14f, 0.09f, 0.06f, 0.05f, 0.07f, 0.18f, 0.45f, 0.9f, 1.0f, 0.75f, 0.6f, 0.6f,
+                                       0.65f, 0.65f, 0.6f, 0.7f, 0.9f, 1.0f, 0.95f, 0.7f, 0.5f, 0.4f, 0.3f, 0.2f };
+    if (!trafficByHour) return 1.0f;
+    float h = glm::mod(hour, 24.0f);
+    int a = (int)h % 24, b = (a + 1) % 24;
+    return glm::mix(BY_HOUR[a], BY_HOUR[b], h - floorf(h));
+}
+
+// once a second: cars and people that should not be out at this hour go, those that should come back;
+// either only far from the camera (they do not vanish in front of it)
+void updateTrafficByHour() {
+    static float clock = 0.0f;
+    clock += glm::min(deltaTime, 0.1f);
+    if (clock < 1.0f) return;
+    clock = 0.0f;
+    glm::vec3 camera = cameraPosition();
+    float demand = trafficDemand(timeOfDay);
+    for (int i = 0; i < (int)cars.size(); i++) {
+        Car& car = cars[i];
+        if (car.route >= 0) continue;   // the trolleybuses keep their timetable
+        bool wanted = (i + 0.5f) / cars.size() < demand;   // the cars were placed at random: the first ones stay
+        if (wanted != car.out) continue;
+        glm::vec3 p(carMatrix(car)[3]);
+        if (glm::distance(p, camera) < 160.0f) continue;
+        if (wanted) {   // back on the road, if its place there is free
+            bool free = true;
+            for (const Car& other : cars) {
+                if (&other != &car && !other.out && other.lane == car.lane && fabs(other.s - car.s) < 14.0f) free = false;
+            }
+            if (!free) continue;
+            car.out = false;
+            car.speed = 0.0f;
+            trafficLanes[car.lane].occupants++;
+        } else {
+            car.out = true;
+            trafficLanes[car.lane].occupants--;
+        }
+    }
+    float walkers = glm::clamp(demand * 1.1f, 0.08f, 1.0f);
+    for (int i = 0; i < (int)pedestrians.size(); i++) {
+        Pedestrian& p = pedestrians[i];
+        bool wanted = (i + 0.5f) / pedestrians.size() < walkers;
+        if (wanted != p.out || p.crossing >= 0) continue;
+        if (glm::distance(glm::vec3(pedestrianPose(p).body[3]), camera) < 120.0f) continue;
+        p.out = !wanted;
+    }
+}
+
 void updateTraffic() {
     if (!trafficEnabled || trafficLanes.empty()) return;
     float dt = glm::min(deltaTime, 0.1f);
     trafficClock += dt;
     std::vector<std::vector<int>> onLane(trafficLanes.size());
-    for (int i = 0; i < (int)cars.size(); i++) onLane[cars[i].lane].push_back(i);
+    for (int i = 0; i < (int)cars.size(); i++) if (!cars[i].out) onLane[cars[i].lane].push_back(i);
     for (std::vector<int>& list : onLane) {
         std::sort(list.begin(), list.end(), [](int a, int b) { return cars[a].s < cars[b].s; });
     }
@@ -236,6 +289,7 @@ void updateTraffic() {
     };
     for (int i = 0; i < (int)cars.size(); i++) {
         Car& car = cars[i];
+        if (car.out) continue;
         const TrafficLane& lane = trafficLanes[car.lane];
         float toEnd = lane.length - car.s;
         float gap = FLT_MAX;
@@ -462,6 +516,7 @@ void updatePedestrians() {
     float dt = glm::min(deltaTime, 0.1f);
     std::uniform_real_distribution<float> unit(0.0f, 1.0f);
     for (Pedestrian& p : pedestrians) {
+        if (p.out) continue;
         if (p.crossing >= 0) {
             const Crosswalk& c = crosswalks[p.crossing];
             float length = glm::max(glm::distance(p.crossFrom, p.crossTo), 1.0f);

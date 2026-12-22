@@ -56,5 +56,5 @@ vec3 applyFog(vec3 color, vec3 p)
 {
     vec3 camera = -transpose(mat3(view)) * view[3].xyz;
     vec3 toFragment = p - camera;
-    return mix(hazeColor(toFragment), color, fogVisibility(length(toFragment)));
+    return mix(hazeColor(toFragment), color, fogVisibility(length(toFragment)) * groundFogVisibility(camera, p));
 }

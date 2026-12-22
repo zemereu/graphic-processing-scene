@@ -15,9 +15,11 @@ uniform float count;         // how many of the leaves fly (more with stronger w
 out float viewDistance;
 flat out vec3 leafColor;
 flat out float leafAngle;
+out float leafFade;
 
 void main()
 {
+    leafFade = 1.0f;
     float id = seed.w;
     if (id >= count) {
         gl_Position = vec4(2.0f, 2.0f, 2.0f, 1.0f);

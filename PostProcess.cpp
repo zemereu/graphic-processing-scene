@@ -20,6 +20,7 @@ int adaptedCurrent = 0;
 bool exposureSnap = true;
 float gloomFilter = 0.0f;
 bool lightBeamsDrawn = false;
+bool lightConesEnabled = true;
 GLuint bloomFBO[2] = { 0, 0 }, bloomTexture[2] = { 0, 0 };
 GLuint godRaysFBO = 0, godRaysTexture = 0;
 GLuint ssaoFBO[2] = { 0, 0 }, ssaoTexture[2] = { 0, 0 };
@@ -32,10 +33,31 @@ std::vector<glm::vec3> ssaoKernel;
 bool taaEnabled = true, motionBlurEnabled = true;
 bool gtaoEnabled = true;
 gps::Shader taaShader, motionBlurShader;
-static GLuint taaFBO[2] = { 0, 0 }, taaTexture[2] = { 0, 0 }, blurFBO = 0, blurTexture = 0;
+static GLuint taaFBOs[4] = { 0, 0, 0, 0 }, taaTextures[4] = { 0, 0, 0, 0 }, blurFBO = 0, blurTexture = 0;
+static GLuint* taaFBO = taaFBOs;          // the history in use: the first pair, or (comparing) the second
+static GLuint* taaTexture = taaTextures;
 static int taaCurrent = 0;
 static bool taaHistoryValid = false, previousValid = false;
 static glm::mat4 previousViewProj(1.0f);
+
+// two histories for the split screen (Compare.cpp): each half goes on from its own last frame
+struct TemporalState { int current; bool historyValid, previousValid; glm::mat4 previousViewProj; };
+static TemporalState temporalStates[2] = { { 0, false, false, glm::mat4(1.0f) }, { 0, false, false, glm::mat4(1.0f) } };
+static int temporalSet = 0;
+bool taaHistoryHold = false;   // comparing TAA itself: the half without it leaves the history alone
+
+void useTemporalHistory(int set) {
+    if (set == temporalSet) return;
+    temporalStates[temporalSet] = { taaCurrent, taaHistoryValid, previousValid, previousViewProj };
+    temporalSet = set;
+    const TemporalState& t = temporalStates[set];
+    taaCurrent = t.current;
+    taaHistoryValid = t.historyValid;
+    previousValid = t.previousValid;
+    previousViewProj = t.previousViewProj;
+    taaFBO = taaFBOs + set * 2;
+    taaTexture = taaTextures + set * 2;
+}
 static int jitterIndex = 0;
 static GLuint sceneColorTexture = 0;   // what the tone mapping shows: the resolved scene, after TAA and blur
 
@@ -167,7 +189,8 @@ void createPostProcessBuffers(int width, int height) {
     }
     createTarget(godRaysFBO, godRaysTexture, w, h, GL_RGBA16F);
     for (int i = 0; i < 2; i++) createTarget(volumetricFBO[i], volumetricTexture[i], w, h, GL_RGBA16F);
-    for (int i = 0; i < 2; i++) createTarget(taaFBO[i], taaTexture[i], width, height, GL_RGBA16F);
+    for (int i = 0; i < 4; i++) createTarget(taaFBOs[i], taaTextures[i], width, height, GL_RGBA16F);
+    for (TemporalState& t : temporalStates) t.historyValid = false;
     createTarget(blurFBO, blurTexture, width, height, GL_RGBA16F);
     taaHistoryValid = false;
     createFinishBuffers(width, height);
@@ -210,7 +233,7 @@ void deletePostProcessBuffers() {
     }
     deleteTarget(godRaysFBO, godRaysTexture);
     for (int i = 0; i < 2; i++) deleteTarget(volumetricFBO[i], volumetricTexture[i]);
-    for (int i = 0; i < 2; i++) deleteTarget(taaFBO[i], taaTexture[i]);
+    for (int i = 0; i < 4; i++) deleteTarget(taaFBOs[i], taaTextures[i]);
     deleteTarget(blurFBO, blurTexture);
     deleteTarget(luminanceFBO, luminanceTexture);
 }
@@ -327,7 +350,7 @@ void renderLightBeams() {
     volumetricShader.setInt("spotShadowMaps", 1);
     volumetricShader.setMat4("invProjection", glm::inverse(projection));
     volumetricShader.setMat4("invView", glm::inverse(view));
-    float density = 0.007f + (fogEnabled ? fogDensity * 8.0f : 0.0f) + 0.015f * precipitation;
+    float density = 0.007f + (fogEnabled ? fogDensity * 8.0f : 0.0f) + 0.015f * precipitation + 0.02f * groundFogAmount();
     volumetricShader.setFloat("density", density);
     volumetricShader.setFloat("maxDistance", LIGHT_BEAM_DISTANCE);
     volumetricShader.setInt("steps", LIGHT_BEAM_STEPS);
@@ -346,11 +369,26 @@ void renderLightBeams() {
     volumetricShader.setFloat("spotOuterCutOff", cos(glm::radians(SPOT_OUTER_ANGLE)));
     volumetricShader.setMat4s("spotLightSpace", 4, &spotLightSpaceMatrices[0]);
     volumetricShader.setVec2("spotShadowNearFar", glm::vec2(SPOT_SHADOW_NEAR, SPOT_SHADOW_FAR));
-    std::vector<glm::vec3> lamps;
-    for (const glm::vec3& base : LAMP_POSITIONS) lamps.push_back(base + glm::vec3(0.0f, LAMP_LIGHT_HEIGHT, 0.0f));
-    volumetricShader.setInt("numPointLights", nightMode ? (GLint)glm::min(lamps.size(), (size_t)16) : 0);
-    volumetricShader.setVec3s("pointLightPos", (int)lamps.size(), &lamps[0]);
-    volumetricShader.setVec3("pointLightColor", LAMP_COLOR);
+    // the cones of the nearest lamps and headlights: faint in clear air, thick in fog, rain and mist
+    glm::vec3 lamps[16];
+    float levels[16];
+    int lampCount = nightMode && clusteredLightsEnabled ? nearestLamps(cameraPosition(), 16, lamps) : 0;
+    for (int i = 0; i < lampCount; i++) levels[i] = lampLevel(lamps[i]);
+    volumetricShader.setInt("numLampCones", lampCount);
+    if (lampCount > 0) {
+        volumetricShader.setVec3s("lampConePos", lampCount, lamps);
+        glUniform1fv(glGetUniformLocation(volumetricShader.shaderProgram, "lampConeLevel"), lampCount, levels);
+    }
+    volumetricShader.setVec3("lampConeColor", LAMP_COLOR);
+    int heads = nightMode ? (int)glm::min(carHeadPositions.size(), (size_t)12) : 0;
+    volumetricShader.setInt("numHeadlights", heads);
+    if (heads > 0) {
+        volumetricShader.setVec3s("headlightPos", heads, &carHeadPositions[0]);
+        volumetricShader.setVec3s("headlightDir", heads, &carHeadDirections[0]);
+    }
+    volumetricShader.setVec3("headlightColor", glm::vec3(2.4f, 2.2f, 1.8f));
+    float coneDensity = 0.0006f + (fogEnabled ? fogDensity * 3.0f : 0.0f) + 0.0035f * precipitation + 0.01f * groundFogAmount();
+    volumetricShader.setFloat("coneDensity", lightConesEnabled ? coneDensity : 0.0f);
     bindTexture(0, resolveDepthTexture);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D_ARRAY, spotShadowTexture);
@@ -451,7 +489,7 @@ static void renderTemporal(bool active) {
         taaCurrent = next;
         taaHistoryValid = true;
         sceneColorTexture = taaTexture[next];
-    } else {
+    } else if (!taaHistoryHold) {
         taaHistoryValid = false;
     }
     if (active && motionBlurEnabled && debugView == 0 && previousValid) {

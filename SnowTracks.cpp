@@ -39,6 +39,7 @@ void updateSnowTracks() {
     glBindTexture(GL_TEXTURE_2D, trackTexture);
     lastPedestrian.resize(pedestrians.size(), glm::vec2(1e9f));
     for (size_t i = 0; i < pedestrians.size(); i++) {
+        if (pedestrians[i].out) continue;
         glm::vec3 p = glm::vec3(pedestrianPose(pedestrians[i]).body[3]);
         glm::vec2 xz(p.x, p.z);
         if (glm::distance(xz, lastPedestrian[i]) < STEP) continue;
@@ -48,6 +49,7 @@ void updateSnowTracks() {
     // two wheels a car (the tracks of the front and back wheels fall on each other)
     lastWheel.resize(cars.size() * 2, glm::vec2(1e9f));
     for (size_t i = 0; i < cars.size(); i++) {
+        if (cars[i].out) continue;
         glm::mat4 m = carMatrix(cars[i]);
         for (int side = 0; side < 2; side++) {
             glm::vec3 w = glm::vec3(m * glm::vec4(side ? 0.75f : -0.75f, 0.0f, 0.0f, 1.0f));

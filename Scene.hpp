@@ -50,6 +50,13 @@ struct NearTree {
     bool forest = false;   // stands where a billboard tree of trees.obj is (trees_forest.txt)
 };
 extern std::vector<NearTree> nearTrees;
+// the leafy trees' crowns (they are merged into yardTrees): where the leaves fall from in autumn
+struct LeafyTree {
+    glm::vec3 crown;   // its middle
+    float radius;
+    float ground;      // the height of its foot
+};
+extern std::vector<LeafyTree> leafyTrees;
 struct CityProp {
     int car;
     glm::mat4 model;

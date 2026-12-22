@@ -19,9 +19,17 @@ uniform float spotOuterCutOff;
 uniform sampler2DArray spotShadowMaps;
 uniform mat4 spotLightSpace[4];
 uniform vec2 spotShadowNearFar;
-uniform int numPointLights;
-uniform vec3 pointLightPos[16];
-uniform vec3 pointLightColor;
+// the street lamps (the nearest) and the cars' headlights: cones of light in the air, worked out along the
+// whole ray where they reach it (equiangular samples: dense near the light, where most of it is)
+uniform int numLampCones;
+uniform vec3 lampConePos[16];
+uniform float lampConeLevel[16];   // the broken lamp flickers
+uniform vec3 lampConeColor;
+uniform int numHeadlights;
+uniform vec3 headlightPos[12];
+uniform vec3 headlightDir[12];
+uniform vec3 headlightColor;
+uniform float coneDensity;   // more in fog, rain and the morning mist
 
 float linearDepth(float d)
 {
@@ -44,6 +52,28 @@ float phase(float cosTheta)
     const float g = 0.35f;
     float d = 1.0f + g * g - 2.0f * g * cosTheta;
     return (1.0f - g * g) / (12.566f * d * sqrt(d)) * 12.566f;
+}
+
+float coneScatter(vec3 camera, vec3 dir, float rayLength, vec3 light, vec3 axis, float cosOuter, float cosInner,
+                  float range, float jitter)
+{
+    float t0 = dot(light - camera, dir);
+    float h = max(length(camera + dir * t0 - light), 0.35f);
+    float ta = max(-t0, -range), tb = min(rayLength - t0, range);
+    if (ta >= tb) return 0.0f;
+    float a = atan(ta / h), b = atan(tb / h);
+    const int SAMPLES = 6;
+    float sum = 0.0f;
+    for (int i = 0; i < SAMPLES; i++) {
+        float t = h * tan(mix(a, b, (float(i) + jitter) / float(SAMPLES)));
+        vec3 p = camera + dir * (t0 + t);
+        vec3 l = p - light;
+        float d = length(l);
+        l /= d;
+        float cone = smoothstep(cosOuter, cosInner, dot(l, axis));
+        sum += cone * (1.0f - smoothstep(range * 0.6f, range, d)) * phase(dot(l, -dir));
+    }
+    return (b - a) / h * sum / float(SAMPLES);   // the integral of 1 / distance^2 along the ray
 }
 
 void main()
@@ -71,12 +101,17 @@ void main()
             float att = 1.0f / (1.0f + 0.016f * dist + 0.0009f * dist * dist);   // as in lighting.glsl
             light += spotLightColor * cone * att * phase(dot(l, -dir)) * spotVisible(i, p);
         }
-        for (int i = 0; i < numPointLights; i++) {
-            vec3 toPoint = p - pointLightPos[i];
-            float d2 = dot(toPoint, toPoint);
-            if (d2 > 400.0f) continue;
-            light += pointLightColor * 0.25f / (1.0f + 0.6f * d2) * phase(dot(normalize(toPoint), -dir));
-        }
     }
-    fColor = vec4(light * density * stepLength, 1.0f);
+    light *= density * stepLength;
+    float fullLength = min(length(ray), 400.0f);
+    vec3 cones = vec3(0.0f);
+    for (int i = 0; i < numLampCones; i++) {   // the lamps shine down: 50 degrees full, 75 fading
+        cones += lampConeColor * lampConeLevel[i] * coneScatter(cameraPos, dir, fullLength, lampConePos[i], vec3(0.0f, -1.0f, 0.0f), 0.26f, 0.64f, 26.0f, jitter);
+    }
+    for (int i = 0; i < numHeadlights; i++) {
+        cones += headlightColor * coneScatter(cameraPos, dir, fullLength, headlightPos[i], headlightDir[i], 0.8f, 0.93f, 45.0f, jitter);
+    }
+    // the lamps' intensity: about 50 at a distance (their falloff in lighting.glsl, 1 / 0.018 d^2)
+    light += cones * coneDensity * 45.0f;
+    fColor = vec4(light, 1.0f);
 }

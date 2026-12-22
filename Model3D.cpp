@@ -62,60 +62,9 @@ namespace gps {
 		return flat;
 	}
 
-	// no specular map: white (nothing masked), so the sampler does not keep the previous mesh's map
-	static Texture whiteSpecularTexture() {
-		static Texture white = { 0, "specularTexture", "<white specular>" };
-		if (white.id == 0) {
-			unsigned char texel[4] = { 255, 255, 255, 255 };
-			glGenTextures(1, &white.id);
-			glBindTexture(GL_TEXTURE_2D, white.id);
-			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, texel);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-			glBindTexture(GL_TEXTURE_2D, 0);
-		}
-		return white;
-	}
-
-	static bool has(const std::string& name, const char* word) {
-		return name.find(word) != std::string::npos;
-	}
-
-	// roughness and metalness for the physically based shading: "Pr" / "Pm" in the .mtl when given, else
-	// from the material's name (the models come from many places; their Ns / Ks were never meant for this)
-	static void surfaceOf(const tinyobj::material_t& material, const std::string& name, float& roughness, float& metalness) {
-		roughness = 0.8f;
-		metalness = 0.0f;
-		if (has(name, "glass") || has(name, "mirror")) { roughness = 0.05f; }
-		else if (has(name, "chrome")) { roughness = 0.12f; metalness = 1.0f; }
-		else if (has(name, "rim") || has(name, "metallic") || has(name, "alumin") || has(name, "bolts")) { roughness = 0.3f; metalness = 1.0f; }
-		else if (has(name, "bronze") || has(name, "copper")) { roughness = 0.35f; metalness = 1.0f; }
-		else if (has(name, "steel") || has(name, "metal")) { roughness = 0.45f; metalness = has(name, "green") || has(name, "roof") || has(name, "garage") ? 0.4f : 0.9f; }
-		else if (has(name, "paintpaint") || has(name, "carbody") || has(name, "body")) { roughness = 0.28f; }   // car paint, varnished
-		else if (has(name, "tire") || has(name, "tyre") || has(name, "rubber")) { roughness = 0.92f; }
-		else if (has(name, "plastic") || has(name, "signal") || has(name, "light")) { roughness = 0.4f; }
-		else if (has(name, "eyes")) { roughness = 0.15f; }
-		else if (has(name, "skin") || has(name, "lips") || has(name, "hair")) { roughness = 0.55f; }
-		else if (has(name, "asphalt") || has(name, "road")) { roughness = 0.82f; }
-		else if (has(name, "plitka") || has(name, "tile")) { roughness = 0.45f; }
-		else if (has(name, "concre") || has(name, "concra") || has(name, "panel") || has(name, "pnl") || has(name, "wall") ||
-		         has(name, "roofing") || has(name, "krisha") || has(name, "brick") || has(name, "plaster")) { roughness = 0.88f; }
-		else if (name.compare(0, 1, "p") == 0 && (has(name, "cobbl") || has(name, "hex") || has(name, "square") || has(name, "patterned"))) { roughness = 0.75f; }
-		else if (has(name, "grass") || has(name, "flower") || has(name, "branch") || has(name, "leaf") || has(name, "leaves")) { roughness = 0.75f; }
-		else if (has(name, "bark") || has(name, "wood") || has(name, "dirt")) { roughness = 0.9f; }
-		else if (has(name, "paint")) { roughness = 0.65f; }
-		else if (material.shininess > 60.0f) { roughness = 0.4f; }   // given as shiny
-		if (material.roughness > 0.0f) roughness = material.roughness;
-		if (material.metallic > 0.0f) metalness = material.metallic;
-	}
-
 	void Model3D::LoadModel(std::string fileName) {
 		std::string basePath = fileName.substr(0, fileName.find_last_of('/')) + "/";
 		ReadOBJ(fileName, basePath);
-		// the conifers keep their needles in winter (season.glsl): firs, pines and the forest's billboards
-		std::string file = fileName.substr(fileName.find_last_of('/') + 1);
-		bool conifer = has(file, "fir") || has(file, "pine") || has(file, "noble") || file == "trees.obj";
-		for (Mesh& m : meshes) m.evergreen = conifer;
 	}
 
 	void Model3D::LoadModel(std::string fileName, std::string basePath) { ReadOBJ(fileName, basePath); }
@@ -240,13 +189,9 @@ namespace gps {
 				}
 			}
 
-			bool hasNormalMap = false, hasSpecularMap = false;
+			bool hasNormalMap = false;
 			for (const Texture& t : textures) {
 				hasNormalMap = hasNormalMap || t.type == "normalTexture";
-				hasSpecularMap = hasSpecularMap || t.type == "specularTexture";
-			}
-			if (!hasSpecularMap) {
-				textures.push_back(whiteSpecularTexture());
 			}
 			if (!hasNormalMap) {
 				textures.push_back(flatNormalTexture());
@@ -260,9 +205,6 @@ namespace gps {
 				mesh.grass = name.find("grass") != std::string::npos;
 				mesh.paint = name.size() >= 5 && name.compare(name.size() - 5, 5, "paint") == 0;
 				mesh.interior = name == "windowlit";
-				surfaceOf(materials[materialId], name, mesh.roughness, mesh.metalness);
-				mesh.foliage = has(name, "branch") || has(name, "leaf") || has(name, "leaves") || has(name, "foliage") ||
-				               has(name, "needle") || has(name, "bush") || has(name, "hedge") || has(name, "billboard") || mesh.grass;
 				if (name == "gasphalt" || name == "groad" || name == "roadpaint") mesh.ground = 1;
 				else if (name == "pconcrete" || name == "psquare" || name == "phex" || name == "ppatterned" ||
 				         name.compare(0, 6, "pcobbl") == 0) mesh.ground = 2;
@@ -333,10 +275,6 @@ namespace gps {
 			mesh.paint = src.paint;
 			mesh.interior = src.interior;
 			mesh.parallax = src.parallax;
-			mesh.roughness = src.roughness;
-			mesh.foliage = src.foliage;
-			mesh.evergreen = src.evergreen;
-			mesh.metalness = src.metalness;
 			meshes.push_back(mesh);
 		}
 	}

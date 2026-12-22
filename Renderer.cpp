@@ -786,7 +786,8 @@ static void queueTown() {
             if (prop.car < 0) {
                 if (lampShadowPass) continue;   // a lamp's own post would hide its light
                 queueInstance(lampPost, prop.model);
-                queueInstance(lampBulb, prop.model, glm::vec3(1.0f), bulbGlow);
+                glm::vec3 light(prop.model * glm::vec4(0.0f, LAMP_LIGHT_HEIGHT, 0.0f, 1.0f));
+                queueInstance(lampBulb, prop.model, glm::vec3(1.0f), bulbGlow * lampLevel(light));
             } else {
                 queueVehicle(prop.car, prop.model, prop.paint, false);
             }
@@ -830,6 +831,7 @@ static void queueTown() {
 static void queueTraffic() {
     if (trafficEnabled && include(true)) {
         for (const Car& car : cars) {
+            if (car.out) continue;
             glm::mat4 carModel = carMatrix(car);
             queueVehicle(car.model, carModel, car.paint, nightMode);
             if (car.model == TROLLEYBUS) queue(trolleyPoles, carModel);
@@ -843,6 +845,7 @@ static void queuePedestrians() {
     if (!pedestriansEnabled || !include(true)) return;
     float range = (depthPass ? PEDESTRIAN_SHADOW_DISTANCE : PEDESTRIAN_DISTANCE) * drawDistanceScale;
     for (const Pedestrian& p : pedestrians) {
+        if (p.out) continue;
         const Walk& w = walks[p.walk];
         if (glm::distance(passCamera, w.points[0]) > range + w.length + 30.0f) continue;   // + a crossing
         PedestrianPose pose = pedestrianPose(p);
@@ -921,8 +924,12 @@ static void updateFireworkLights() {
     }
 }
 
+std::vector<glm::vec3> carHeadPositions, carHeadDirections;
+
 static void updateCarLights() {
     myBasicShader.useShaderProgram();
+    carHeadPositions.clear();
+    carHeadDirections.clear();
     if (!nightMode || !trafficEnabled) {
         myBasicShader.setInt("numCarLights", 0);
         return;
@@ -930,6 +937,7 @@ static void updateCarLights() {
     glm::vec3 camera = cameraPosition();
     std::vector<std::pair<float, const Car*>> nearest;
     for (const Car& car : cars) {
+        if (car.out) continue;
         float d = glm::distance(camera, glm::vec3(carMatrix(car)[3]));
         if (d < CAR_LIGHT_DISTANCE) nearest.push_back({ d, &car });
     }
@@ -945,6 +953,8 @@ static void updateCarLights() {
         headDir.push_back(glm::normalize(glm::vec3(m * glm::vec4(1.0f, -0.12f, 0.0f, 0.0f))));   // dipped beams
         tailPos.push_back(glm::vec3(m * glm::vec4(box.min.x - 0.15f, height + 0.1f, 0.0f, 1.0f)));
     }
+    carHeadPositions = headPos;
+    carHeadDirections = headDir;
     myBasicShader.setInt("numCarLights", (int)nearest.size());
     if (!nearest.empty()) {
         myBasicShader.setVec3s("carHeadPos", (int)headPos.size(), &headPos[0]);
@@ -976,6 +986,7 @@ void renderMinimap() {
     myBasicShader.setInt("shadowsEnabled", 0);
     myBasicShader.setInt("numSpotShadows", 0);
     myBasicShader.setFloat("fogDensity", 0.0f);
+    myBasicShader.setFloat("groundFogDensity", 0.0f);
     myBasicShader.setInt("reflectionsEnabled", 0);
     myBasicShader.setInt("ssrEnabled", 0);
     myBasicShader.setInt("contactShadowsEnabled", 0);
